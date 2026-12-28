@@ -12,37 +12,38 @@
 src/video_agent/prompts/（里面的链接是给模型的例子）。
 
 用法：
-    python scripts/verify_doc_references.py     # 有问题时退出码 1
+    python scripts/verify_doc_references.py [--root 目录]   # 有问题时退出码 1
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-REQ_FILE = ROOT / 'docs' / 'requirements.md'
-PRM_FILE = ROOT / 'docs' / 'summary-requirements.md'
-ADR_DIR = ROOT / 'docs' / 'adr'
-ARCH_FILE = ROOT / 'ARCHITECTURE.md'
+DEFAULT_ROOT = Path(__file__).resolve().parent.parent
+REQ_FILE = 'docs/requirements.md'
+PRM_FILE = 'docs/summary-requirements.md'
+ADR_DIR = 'docs/adr'
+ARCH_FILE = 'ARCHITECTURE.md'
 RETIRED = '## 已废弃编号'
 
-DOC_FILES = [ROOT / 'README.md', ROOT / 'ARCHITECTURE.md', ROOT / 'PRIVACY.md']
-DOC_DIRS = [ROOT / 'docs', ROOT / '.claude' / 'rules']
-DOC_EXCLUDE = [ROOT / 'docs' / 'releases', ROOT / 'docs' / 'user-notes', ROOT / 'docs' / 'release-log.md']
+DOC_FILES = ['README.md', 'ARCHITECTURE.md', 'PRIVACY.md']
+DOC_DIRS = ['docs', '.claude/rules']
+DOC_EXCLUDE = ['docs/releases', 'docs/user-notes', 'docs/release-log.md']
 CODE_DIRS = [
-  ROOT / 'src',
-  ROOT / 'tests',
-  ROOT / 'scripts',
-  ROOT / 'packaging',
-  ROOT / 'gui' / 'src',
-  ROOT / 'gui' / 'test',
-  ROOT / 'gui' / 'scripts',
-  ROOT / 'gui' / 'installer',
-  ROOT / '.github',
+  'src',
+  'tests',
+  'scripts',
+  'packaging',
+  'gui/src',
+  'gui/test',
+  'gui/scripts',
+  'gui/installer',
+  '.github',
 ]
-CODE_EXCLUDE = [ROOT / 'src' / 'video_agent' / 'prompts']
+CODE_EXCLUDE = ['src/video_agent/prompts']
 CODE_SUFFIXES = {'.py', '.js', '.ts', '.sh', '.ps1', '.yml', '.nsh', '.html', '.css'}
 SKIP_PARTS = {'.venv', '__pycache__', 'node_modules'}
 
@@ -73,27 +74,31 @@ def _excluded(path: Path, excluded: list[Path]) -> bool:
   return bool(SKIP_PARTS & set(path.parts)) or any(path == ex or ex in path.parents for ex in excluded)
 
 
-def doc_files() -> list[Path]:
-  out = [p for p in DOC_FILES if p.exists()]
-  for d in DOC_DIRS:
-    out += [p for p in d.rglob('*.md') if not _excluded(p, DOC_EXCLUDE)]
+def doc_files(root: Path) -> list[Path]:
+  excluded = [root / name for name in DOC_EXCLUDE]
+  out = [root / name for name in DOC_FILES if (root / name).exists()]
+  for rel in DOC_DIRS:
+    out += [p for p in (root / rel).rglob('*.md') if not _excluded(p, excluded)]
   return sorted(set(out))
 
 
-def code_files() -> list[Path]:
+def code_files(root: Path) -> list[Path]:
+  excluded = [root / name for name in CODE_EXCLUDE]
   out: list[Path] = []
-  for d in CODE_DIRS:
-    out += [p for p in d.rglob('*') if (p.suffix in CODE_SUFFIXES or _script(p)) and not _excluded(p, CODE_EXCLUDE)]
+  for rel in CODE_DIRS:
+    out += [
+      p for p in (root / rel).rglob('*') if (p.suffix in CODE_SUFFIXES or _script(p)) and not _excluded(p, excluded)
+    ]
   return sorted(set(out))
 
 
-def defined(path: Path, pattern: re.Pattern[str], errors: list[str]) -> tuple[set[str], set[str]]:
+def defined(root: Path, path: Path, pattern: re.Pattern[str], errors: list[str]) -> tuple[set[str], set[str]]:
   """一个文件定义的编号和废弃的编号；同一编号定义两次、或既在用又废弃，记为问题。"""
   text = path.read_text(encoding='utf-8')
   head, _, retired_part = text.partition(RETIRED)
   found = pattern.findall(head)
   active = set(found)
-  name = path.relative_to(ROOT).as_posix()
+  name = path.relative_to(root).as_posix()
   for item in sorted({x for x in found if found.count(x) > 1}):
     errors.append(f'{name}: {item} 定义了两次')
   retired = set(RETIRED_ITEM.findall(retired_part))
@@ -114,18 +119,27 @@ def check_ids(rel: str, path: Path, text: str, ids: dict, errors: list[str]) -> 
       errors.append(f'{rel}: {item} 不存在')
 
 
-def main() -> int:
-  errors: list[str] = []
-  reqs, reqs_retired = defined(REQ_FILE, REQ_DEF, errors)
-  prms, prms_retired = defined(PRM_FILE, PRM_DEF, errors)
-  invariants = set(INV_DEF.findall(ARCH_FILE.read_text(encoding='utf-8')))
-  adrs = {p.name[:4] for p in ADR_DIR.glob('[0-9][0-9][0-9][0-9]-*.md')}
-  ids = {REQ_REF: (reqs, reqs_retired, REQ_FILE), PRM_REF: (prms, prms_retired, PRM_FILE)}
+def main(argv: list[str] | None = None) -> int:
+  parser = argparse.ArgumentParser(description='检查文档和代码里引用的编号、文件都存在。')
+  parser.add_argument('--root', type=Path, default=DEFAULT_ROOT, help='要检查的仓库根目录（默认是本脚本所在的仓库）')
+  args = parser.parse_args(argv)
+  root = args.root.resolve()
+  req_file = root / REQ_FILE
+  prm_file = root / PRM_FILE
+  adr_dir = root / ADR_DIR
+  arch_file = root / ARCH_FILE
 
-  docs = doc_files()
+  errors: list[str] = []
+  reqs, reqs_retired = defined(root, req_file, REQ_DEF, errors)
+  prms, prms_retired = defined(root, prm_file, PRM_DEF, errors)
+  invariants = set(INV_DEF.findall(arch_file.read_text(encoding='utf-8')))
+  adrs = {p.name[:4] for p in adr_dir.glob('[0-9][0-9][0-9][0-9]-*.md')}
+  ids = {REQ_REF: (reqs, reqs_retired, req_file), PRM_REF: (prms, prms_retired, prm_file)}
+
+  docs = doc_files(root)
   links = 0
-  for path in docs + code_files():
-    rel = path.relative_to(ROOT).as_posix()
+  for path in docs + code_files(root):
+    rel = path.relative_to(root).as_posix()
     text = path.read_text(encoding='utf-8', errors='replace')
     check_ids(rel, path, text, ids, errors)
     for number in sorted(set(ADR_REF.findall(text))):
@@ -136,7 +150,7 @@ def main() -> int:
         if item not in invariants:
           errors.append(f'{rel}: 不变量 {item} 不存在')
     for target in sorted(set(ROOT_PATH.findall(text))):
-      if not (ROOT / target).is_file():
+      if not (root / target).is_file():
         errors.append(f'{rel}: {target} 不存在')
     if path in docs:
       prose = INLINE_CODE.sub('', FENCE.sub('', text))

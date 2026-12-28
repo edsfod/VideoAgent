@@ -12,7 +12,13 @@ license-files = ["LICENSE"]
 dependencies = ["requests>=2.32", "imageio-ffmpeg>=0.6", "yt-dlp>=2026.10.21"]
 
 [dependency-groups]
-dev = ["mypy>=1.18", "pytest>=8", "ruff>=0.8"]
+dev = [
+    "import-linter>=2.18",
+    "mypy>=1.18",
+    "pytest>=8",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.8",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -36,3 +42,38 @@ indent-width = 2
 
 [tool.ruff.format]
 quote-style = "single"
+
+[tool.coverage.run]
+branch = true
+source = ['video_agent']
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.importlinter]
+root_package = 'video_agent'
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = 'cli is only imported by the entry point'
+type = 'forbidden'
+source_modules = ['video_agent']
+forbidden_modules = ['video_agent.cli']
+allowed_imports = ['video_agent.__main__ -> video_agent.cli']
+
+[[tool.importlinter.contracts]]
+name = 'no import cycles'
+type = 'acyclic_siblings'
+ancestors = ['video_agent']
+
+[[tool.importlinter.contracts]]
+name = 'network clients only in model_api and providers'
+type = 'forbidden'
+source_modules = ['video_agent']
+forbidden_modules = ['requests', 'urllib3']
+allowed_imports = [
+  'video_agent.model_api -> requests',
+  'video_agent.model_api -> urllib3',
+  'video_agent.providers.bcut -> requests',
+  'video_agent.providers.bcut -> urllib3',
+]

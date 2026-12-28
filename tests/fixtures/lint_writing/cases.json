@@ -1,0 +1,122 @@
+{
+  "cases": [
+    {
+      "name": "document rules flag process writing",
+      "files": {
+        "docs/guide.md": "用户：「把按钮改红」\nClaude 判断：这里要改\n旧规则在 docs/product-rules.md 里\n2026-01-02 13:45 改了\n（用户 2026-01-02 定）\n按 SPEC 实现\n"
+      },
+      "code": 1,
+      "contains": [
+        "docs/guide.md:1: 归给用户的引语",
+        "docs/guide.md:2: 过程标记",
+        "docs/guide.md:3: 已归档的旧文档路径",
+        "docs/guide.md:4: 带钟点的过程记录",
+        "docs/guide.md:5: 文档里写了决定的日期",
+        "共 5 处"
+      ],
+      "absent": ["按 SPEC 实现"]
+    },
+    {
+      "name": "English user quote and retired decision path are flagged",
+      "files": {"docs/guide.md": "user: \"change it\"\n../decisions/old.md\n"},
+      "code": 1,
+      "contains": [
+        "docs/guide.md:1: 归给用户的引语",
+        "docs/guide.md:2: 已归档的旧文档路径",
+        "共 2 处"
+      ]
+    },
+    {
+      "name": "Python code rules scan comments and docstrings only",
+      "files": {
+        "src/app.py": "\"\"\"Module about user decisions from 2026-01-02.\"\"\"\nVALUE = \"用户：不要把字符串当成注释\"\n# note: user asked on 2026-01-02\n# 2026-01-02 13:45 ordinary timestamp in code is fine\ndef run():\n  \"\"\"用户：「docstring quote」\"\"\"\n"
+      },
+      "code": 1,
+      "contains": [
+        "src/app.py:1: 代码注释记谁哪天说了什么",
+        "src/app.py:3: 代码注释记谁哪天说了什么",
+        "src/app.py:6: 归给用户的引语",
+        "共 3 处"
+      ],
+      "absent": ["src/app.py:2:", "src/app.py:4:"]
+    },
+    {
+      "name": "non-Python comment styles",
+      "files": {
+        "gui/src/a.js": "// Claude 判断\n/*\n * user decision recorded\n */\nconst s = \"plain string\";\n",
+        "gui/src/index.html": "<!-- 用户：「改这里」 -->\n<p>用户：文字不算注释</p>\n",
+        ".github/a.yml": "# 用户：「改这里」\nname: 用户：字符串不算注释\n"
+      },
+      "code": 1,
+      "contains": [
+        "gui/src/a.js:1: 过程标记",
+        "gui/src/a.js:3: 代码注释记谁哪天说了什么",
+        "gui/src/index.html:1: 归给用户的引语",
+        ".github/a.yml:1: 归给用户的引语",
+        "共 4 处"
+      ],
+      "absent": ["gui/src/a.js:2:", "gui/src/a.js:4:", "gui/src/index.html:2:", ".github/a.yml:2:"]
+    },
+    {
+      "name": "scope skips allowed files, records and paths outside the checked directories",
+      "files": {
+        "docs/writing.md": "用户：「allowed」\n",
+        "docs/releases/v1.md": "用户：「release」\n",
+        "docs/guide.md": "clean\n",
+        "src/app.py": "x = 1\n",
+        "notes/other.py": "# 用户：「notes not scanned」\n",
+        "other.md": "用户：「root md not scanned」\n",
+        "src/node_modules/pkg/a.js": "// 用户：「skipped」\n",
+        "README.md": "clean\n"
+      },
+      "code": 0,
+      "contains": ["没有发现问题"]
+    },
+    {
+      "name": "explicit file list only checks the files named",
+      "files": {
+        "docs/guide.md": "用户：「problem」\n",
+        "docs/clean.md": "clean\n",
+        "notes/outside.md": "用户：「outside」\n"
+      },
+      "args": ["docs/guide.md", "docs/clean.md", "notes/outside.md"],
+      "code": 1,
+      "contains": ["docs/guide.md:1: 归给用户的引语", "共 1 处"],
+      "absent": ["docs/clean.md:", "outside"]
+    },
+    {
+      "name": "commit message flags user quotes but not comment lines",
+      "files": {"msg.txt": "feat: change\n用户：「原话」\n# 用户：「注释行不算」\n"},
+      "args": ["--message", "msg.txt"],
+      "code": 1,
+      "contains": ["提交信息第 2 行: 归给用户的引语", "写法检查没通过", "用户：「原话」"],
+      "absent": ["注释行不算"]
+    },
+    {
+      "name": "clean commit message passes",
+      "files": {"msg.txt": "feat: change\n# 用户：「注释行不算」\n"},
+      "args": ["--message", "msg.txt"],
+      "code": 0
+    },
+    {
+      "name": "write hook checks the written file and exits 2",
+      "files": {"docs/bad.md": "用户：「via hook」\n"},
+      "args": ["--hook"],
+      "stdin_file": "docs/bad.md",
+      "code": 2,
+      "contains": ["写法检查（docs/writing.md）没通过", "docs/bad.md:1: 归给用户的引语"]
+    },
+    {
+      "name": "staged check sees only staged files",
+      "files": {
+        "docs/clean.md": "clean\n",
+        "docs/bad.md": "用户：「staged」\n"
+      },
+      "args": ["--staged"],
+      "git": {"commit": ["docs/clean.md"], "stage": ["docs/bad.md"]},
+      "code": 1,
+      "contains": ["docs/bad.md:1: 归给用户的引语", "写法检查没通过"],
+      "absent": ["docs/clean.md:"]
+    }
+  ]
+}

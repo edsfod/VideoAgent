@@ -25,6 +25,22 @@
 
 const { BrowserWindow } = require('electron');
 const path = require('node:path');
+const {
+  TRIES,
+  uploadFailed,
+  uploadBusy,
+  refusedResponse,
+  watchedUrl,
+  sendUrl,
+  readingImages,
+  wrongMessage,
+  uploadFailure,
+  afterRefusal,
+  busyNotice,
+  finalAnswer,
+  answerDone,
+  startTimedOut,
+} = require('./deepseek-logic');
 
 const URL = process.env.VA_DEEPSEEK_URL || 'https://chat.deepseek.com/';
 const PARTITION = 'persist:deepseek';
@@ -75,14 +91,6 @@ const SEND = `[...(${COMPOSER})?.querySelectorAll('.ds-button--primary.ds-button
 //
 // A refusal for sending too often is not such a failure: the task waits it out, however long, then goes on with the
 // message it was on, and a gap between messages, across the windows, keeps it from coming (docs/reference/deepseek-web.md).
-const TRIES = 3;
-const BUSY = /服务器繁忙|稍后再试|server is busy|try again later|并发请求过多|too many concurrent requests/i;
-const UPLOAD_FAILED = /上传失败|重新上传|upload failed|failed to upload|服务器繁忙|server (?:is )?busy/i;
-const UPLOAD_BUSY = /服务器繁忙|server (?:is )?busy/i;
-const REFUSED = /"finish_reason":"rate_limit_reached"|"biz_msg":"rate limit reached"/;
-const WATCHED = /\/api\/v\d+\/(?:chat\/completion|file\/upload_file)\b/;
-const SENDING = /\/api\/v\d+\/chat\/completion\b/;
-const READING_IMAGES = /正在分析图片|Analyzing image/i;
 const UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 const BUSY_PAUSE_MS = Number(process.env.VA_DEEPSEEK_RETRY_MS) || 30000; // tests wait less
 const UPLOAD_PAUSE_MS = BUSY_PAUSE_MS / 6;
@@ -118,8 +126,8 @@ function conversation() {
   /** @param {any} _ @param {string} method @param {any} event */
   async function onRequest(_, method, event) {
     const debug = win.webContents.debugger;
-    if (method === 'Network.requestWillBeSent' && event.request.method === 'POST' && WATCHED.test(event.request.url)) {
-      const sending = SENDING.test(event.request.url);
+    if (method === 'Network.requestWillBeSent' && event.request.method === 'POST' && watchedUrl(event.request.url)) {
+      const sending = sendUrl(event.request.url);
       requests.set(event.requestId, sending);
       if (!sending) return;
       const body = event.request.postData || (await debug.sendCommand('Network.getRequestPostData', { requestId: event.requestId }).then((data) => data.postData, () => ''));
@@ -132,7 +140,7 @@ function conversation() {
     } else if (method === 'Network.loadingFinished' && requests.has(event.requestId)) {
       requests.delete(event.requestId);
       const { body } = await debug.sendCommand('Network.getResponseBody', { requestId: event.requestId }).catch(() => ({ body: '' }));
-      if (REFUSED.test(body)) wire.refused = true;
+      if (refusedResponse(body)) wire.refused = true;
     }
   }
 
@@ -160,22 +168,8 @@ function conversation() {
     nextSend = Date.now() + SEND_GAP_MS;
   }
 
-  // Several windows are refused at about the same time; that is one refusal.
   function refused() {
-    if (Date.now() < resumeAt) return;
-    resumeAt = Date.now() + Math.min(LIMIT_PAUSE_MS * 2 ** refusals, LIMIT_PAUSE_MOST_MS);
-    refusals += 1;
-  }
-
-  /** The reason, if what went out is not what was meant to. @param {string} text @param {string[]} files @param {boolean} newChat */
-  function wrongMessage(text, files, newChat) {
-    const { parent_message_id: parent, prompt, ref_file_ids: attached } = wire.sent || {};
-    // Verify the outgoing request matches the intended new chat, prompt and attached files; a stale page state can
-    // otherwise send into a previous conversation or drop the prompt/pictures.
-    if (newChat && parent != null) return '这条消息接到了别的对话后面';
-    if (typeof prompt === 'string' && prompt.length < text.length / 2) return '提示词没有发全';
-    if (Array.isArray(attached) && attached.length < files.length) return `只带上了 ${attached.length} 张图，应该是 ${files.length} 张`;
-    return '';
+    ({ resumeAt, refusals } = afterRefusal({ resumeAt, refusals }, Date.now(), LIMIT_PAUSE_MS, LIMIT_PAUSE_MOST_MS));
   }
 
   // Waits until the page is signed in; a window still on the sign-in page loads again once another window is in.
@@ -217,11 +211,11 @@ function conversation() {
    */
   const uploadState = () =>
     page(`(() => ({
-      failed: ${ATTACHMENTS}.filter((item) => ${UPLOAD_FAILED}.test(item.innerText)).map((item) => ({ name: (${NAME})(item), busy: ${UPLOAD_BUSY}.test(item.innerText) })),
+      failed: ${ATTACHMENTS}.filter((item) => (${uploadFailed})(item.innerText)).map((item) => ({ name: (${NAME})(item), busy: (${uploadBusy})(item.innerText) })),
       ready: (() => { const b = ${SEND}; return !!b && !b.classList.contains('ds-button--disabled'); })(),
     }))()`);
   const retryUploads = () =>
-    page(`${ATTACHMENTS}.filter((item) => ${UPLOAD_FAILED}.test(item.innerText)).forEach((item) => item.querySelector('[role=button]')?.click())`);
+    page(`${ATTACHMENTS}.filter((item) => (${uploadFailed})(item.innerText)).forEach((item) => item.querySelector('[role=button]')?.click())`);
 
   /** Attaches the files and types the text; resolves once the send button may be pressed. */
   async function compose(text, files, onStatus) {
@@ -236,11 +230,10 @@ function conversation() {
       if (wire.refused) throw Object.assign(new Error('DeepSeek 限流'), { refused: true });
       const { failed, ready } = await uploadState();
       if (failed.length) {
-        const lost = failed.filter(({ name }) => (tries.get(name) || TRIES) >= TRIES);
-        if (lost.length && lost.every(({ busy }) => busy)) throw Object.assign(new Error('DeepSeek 上传繁忙'), { refused: true });
-        if (lost.length) throw Object.assign(new Error(`${lost.map(({ name }) => name).join('、')} 上传 ${TRIES} 次都失败`), { again: true });
-        const attempt = Math.max(...failed.map(({ name }) => tries.get(name))) + 1;
-        onStatus(`${failed.length} 张图片上传失败，点重试（第 ${attempt} 次）`);
+        const outcome = uploadFailure(failed, tries);
+        if (outcome.action === 'refused') throw Object.assign(new Error('DeepSeek 上传繁忙'), { refused: true });
+        if (outcome.action === 'again') throw Object.assign(new Error(`${outcome.names.join('、')} 上传 ${TRIES} 次都失败`), { again: true });
+        onStatus(`${failed.length} 张图片上传失败，点重试（第 ${outcome.attempt} 次）`);
         for (const { name } of failed) tries.set(name, tries.get(name) + 1);
         await pause(UPLOAD_PAUSE_MS);
         await retryUploads();
@@ -281,13 +274,13 @@ function conversation() {
       if (problem) throw Object.assign(new Error(problem), { again: true });
       const started = wire.answering && (await page(answered));
       if (started) refusals = 0;
-      if (!started && Date.now() - start > START_TIMEOUT_MS) {
-        const reading = READING_IMAGES.test(await page('document.body.innerText'));
+      if (startTimedOut(started, Date.now() - start, START_TIMEOUT_MS)) {
+        const reading = readingImages(await page('document.body.innerText'));
         throw Object.assign(new Error(`发出 ${Math.round(START_TIMEOUT_MS / 1000)} 秒还没有开始写${reading ? '（一直显示「正在分析图片」）' : ''}`), { again: true });
       }
       const icon = await page(`${SEND}?.querySelector('svg path')?.getAttribute('d') || ''`);
       if (icon !== idleIcon) writing = true;
-      else if ((writing || Date.now() - start > 60000) && started) break;
+      else if (answerDone(writing, started, Date.now() - start)) break;
     }
     // The last lines reach the page a moment after the button is back, so the answer is read until two reads agree.
     const answer = `(() => {
@@ -326,7 +319,7 @@ function conversation() {
       let read;
       try {
         await compose(text, files, onStatus);
-        read = await sendAndRead(onStatus, () => wrongMessage(text, files, newChat));
+        read = await sendAndRead(onStatus, () => wrongMessage(text, files, newChat, wire.sent));
       } catch (error) {
         if (error.refused) {
           refused();
@@ -340,7 +333,7 @@ function conversation() {
         await reload();
         continue;
       }
-      if (!read.code && BUSY.test(read.text) && read.text.length < 200) {
+      if (busyNotice(read)) {
         if (attempt >= TRIES) throw new Error(`DeepSeek 服务器繁忙，试了 ${TRIES} 次`);
         attempt += 1;
         onStatus(`DeepSeek 服务器繁忙，${Math.round(BUSY_PAUSE_MS / 1000)} 秒后再发（第 ${attempt} 次）`);
@@ -349,7 +342,7 @@ function conversation() {
         continue;
       }
       onStatus(`DeepSeek 写完了，用时 ${read.seconds} 秒`);
-      return read.code ? { answer: read.code, fenced: true } : { answer: read.text, fenced: false };
+      return finalAnswer(read);
     }
   }
 

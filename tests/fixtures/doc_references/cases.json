@@ -1,0 +1,71 @@
+{
+  "base": {
+    "docs/requirements.md": "# 需求\n\n### SRC-01 标题\n\n## 已废弃编号\n\n- `SRC-02`\n",
+    "docs/summary-requirements.md": "# 总结要求\n\n| 编号 | 要求 |\n| --- | --- |\n| PRM-A1 | 规则 |\n",
+    "docs/adr/0001-choice.md": "# ADR\n",
+    "ARCHITECTURE.md": "# 架构\n\n| 不变量 | 含义 |\n| --- | --- |\n| `A1` | x |\n| `C1` | y |\n",
+    "docs/guide.md": "见 [需求](requirements.md)、SRC-01、PRM-A1、ADR-0001，不变量 `A1`，路径 docs/guide.md。\n",
+    "src/app.py": "# SRC-01\n"
+  },
+  "cases": [
+    {
+      "name": "valid tree passes and reports counts",
+      "code": 0,
+      "contains": ["引用都存在", "需求 1 条、PRM 1 条、ADR 1 份、不变量 2 条"]
+    },
+    {
+      "name": "unknown ids, paths, links and code references are reported",
+      "files": {
+        "docs/bad.md": "SRC-99 PRM-Z9 ADR-9999 不变量 `A9` docs/missing.md [x](missing.md)\n",
+        "src/bad.py": "# MGT-01\n"
+      },
+      "code": 1,
+      "contains": [
+        "docs/bad.md: SRC-99 不存在",
+        "docs/bad.md: PRM-Z9 不存在",
+        "docs/bad.md: ADR-9999 不存在",
+        "docs/bad.md: 不变量 A9 不存在",
+        "docs/bad.md: docs/missing.md 不存在",
+        "docs/bad.md: 链接 missing.md 指向的文件不存在",
+        "src/bad.py: MGT-01 不存在"
+      ]
+    },
+    {
+      "name": "retired id may only be used in its own file",
+      "files": {"docs/bad.md": "SRC-02\n"},
+      "code": 1,
+      "contains": ["docs/bad.md: 引用了已废弃的 SRC-02"],
+      "absent": ["docs/requirements.md: 引用了已废弃"]
+    },
+    {
+      "name": "duplicate definition and active-retired overlap are reported",
+      "files": {
+        "docs/requirements.md": "# 需求\n\n### SRC-01 标题\n\n### SRC-01 重复\n\n## 已废弃编号\n\n- `SRC-01`\n"
+      },
+      "code": 1,
+      "contains": [
+        "docs/requirements.md: SRC-01 定义了两次",
+        "docs/requirements.md: SRC-01 既在用又列在「已废弃编号」里"
+      ]
+    },
+    {
+      "name": "links in code and external links are ignored",
+      "files": {
+        "docs/code.md": "```\n[x](missing-one.md)\n```\n\n`[y](missing-two.md)`\n\n[web](https://example.com/a) [here](#part) [tpl](<file name.md>)\n"
+      },
+      "code": 0,
+      "contains": ["引用都存在"]
+    },
+    {
+      "name": "excluded paths are not scanned",
+      "files": {
+        "docs/releases/v1.md": "SRC-99 [x](missing.md)\n",
+        "docs/user-notes/note.md": "SRC-99 [x](missing.md)\n",
+        "docs/release-log.md": "SRC-99 [x](missing.md)\n",
+        "src/video_agent/prompts/p.py": "# SRC-99\n"
+      },
+      "code": 0,
+      "contains": ["引用都存在"]
+    }
+  ]
+}

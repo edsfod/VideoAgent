@@ -1,6 +1,6 @@
 #!/bin/sh
 # 推送前在本机跑这次改动涉及的检查（docs/development.md）：
-# 文档引用检查（每次都跑）；命令行的 ruff、格式、mypy、pytest 和入口；GUI 的类型检查和不开窗口的单元测试；
+# 文档引用检查（每次都跑）；命令行的 ruff、格式、mypy、lint-imports、pytest 和入口；GUI 的类型检查和不开窗口的单元测试；
 # 改了打包相关的文件时再打包一次命令行工具。
 # 开窗口的端到端测试（e2e、update），和会安装程序、改真实 PATH 或已安装程序的测试（update-install、installer-path）只在 GitHub 上跑。失败时以非 0 退出，挡下这次推送。
 cd "$(git rev-parse --show-toplevel)" || exit 1
@@ -54,7 +54,7 @@ echo "pre-push：按改动要跑的检查 cli=$cli gui=$gui installer=$installer
 logs=$(mktemp -d)
 start=$(date +%s)
 if [ "$cli" = true ]; then
-  ( uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy && uv run pytest -q && uvx --from . video-agent --help ) \
+  ( uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy && uv run lint-imports && uv run pytest -q && uvx --from . video-agent --help ) \
     >"$logs/cli.log" 2>&1 &
   cli_pid=$!
 fi

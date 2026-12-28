@@ -49,6 +49,7 @@ jobs:
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
       - run: python3 scripts/verify_doc_references.py
+      - run: python3 scripts/lint_writing.py
 
   cli:
     needs: changes
@@ -63,7 +64,8 @@ jobs:
       - run: uv run ruff check src tests
       - run: uv run ruff format --check src tests
       - run: uv run mypy
-      - run: uv run pytest
+      - run: uv run lint-imports
+      - run: uv run pytest --cov --cov-report=term
       - run: uvx --from . video-agent --help
 
   gui:
@@ -92,6 +94,8 @@ jobs:
       - run: npm run typecheck
         working-directory: gui
       - run: npm test
+        working-directory: gui
+      - run: npm run coverage
         working-directory: gui
 
   installer:

@@ -6,15 +6,17 @@
 
 ```powershell
 uv run pytest              # 命令行工具的测试
+uv run pytest --cov        # 同上，并打印覆盖率报告（只报告，不设门槛）
 cd gui; npm ci; npm test   # 桌面程序的测试，含端到端测试（会打开窗口）
+cd gui; npm run coverage   # 桌面程序不开窗口的单元测试，打印覆盖率报告（只报告，不设门槛）
 npm run dist               # 先用 PyInstaller 打包命令行工具（需要 uv，以及 build/ffmpeg：CI 的 ffmpeg-lgpl 产物，或在 MSYS2 里运行 packaging/ffmpeg/build.sh），再打包安装程序
 npm run screenshots -- <工作区> <视频>   # 重新生成 README 的截图
 ```
 
 ## 测试
 
-- 命令行：`tests/`，pytest 加 mypy。用真实的 FFmpeg 处理生成的短片；必剪对着本机的假服务器；有一项测试保证 `pyproject.toml`、`gui/package.json` 和 README 里的版本号一致。
-- 桌面程序：`gui/test/`，`node --test`。队列规则、更新器的单元测试，和用 Playwright 驱动真实窗口的端到端测试（`gui/test/e2e.test.js`）。先跑 `npm run typecheck`：TypeScript 借 JSDoc 检查 JavaScript，不编译。
+- 命令行：`tests/`，pytest 加 mypy；`lint-imports` 检查 `cli` 只能被入口引用、没有循环依赖、网络库只出现在 `model_api` 和 `providers`。用真实的 FFmpeg 处理生成的短片；必剪对着本机的假服务器；有一项测试保证 `pyproject.toml`、`gui/package.json` 和 README 里的版本号一致。`scripts/verify_doc_references.py` 和 `scripts/lint_writing.py` 的规则各有测试。
+- 桌面程序：`gui/test/`，`node --test`。队列规则、更新器、纯逻辑模块的单元测试（`npm run coverage` 只跑这些并报告覆盖率），和用 Playwright 驱动真实窗口的端到端测试（`gui/test/e2e.test.js`）。先跑 `npm run typecheck`：TypeScript 借 JSDoc 检查 JavaScript，不编译。
   - 设了 `VA_E2E_BACKGROUND`（测试会设）时，窗口开在屏幕外、没有任务栏按钮、不抢焦点，用户可以照常工作。
   - 每个测试结束都关掉打开的对话框、恢复替换掉的文件对话框，一个失败不连累后面的。
   - 端到端测试平时从源码跑；对着解包后的安装包只重跑打包会影响到的那部分和更新测试，其余用 `devTest` 声明。
@@ -25,8 +27,8 @@ npm run screenshots -- <工作区> <视频>   # 重新生成 README 的截图
 
 ## 在哪里跑
 
-- 本机：`pre-push` 钩子（`scripts/githooks/pre-push`）每次都跑文档引用检查（`scripts/verify_doc_references.py`），其余的按这次推送改了什么挑（规则和 GitHub 一样，见 `.github/scripts/changed-jobs.sh`）：只改文档不再跑别的；改了命令行跑 ruff、mypy、pytest 和入口；改了窗口代码跑 GUI 的类型检查和单元测试；改了打包相关的文件，再打包一次命令行工具并跑它的冒烟测试。远端已有的分支只看这次新推的提交，新分支和强制推送看整个分支相对 main 的改动；GitHub 总看整个分支。开窗口的端到端测试不在本机跑（太慢，GitHub 上也会跑），`update` 也是开窗口的；会安装程序、改真实 PATH 或已安装程序的测试（`update-install`、`installer-path`）只在 GitHub 上跑，用临时目录、临时注册表项隔离的（如 `user-path`）可以在本机跑。推送的提交都已在远端时跳过。
-- GitHub（`.github/workflows/test.yml`，只在 Windows 上）：按改动挑任务。cli 任务跑命令行的检查；gui 任务跑端到端测试（约 2.5 分钟）；installer 任务（构建、PATH 选项、静默安装、更新安装，约 5 分钟）只在依赖、打包、安装器、图标、更新器改了时跑。只改版本号的提交（`.github/scripts/version_only.py`）只跑版本号检查。同一分支上被新推送取代的运行会取消；每个任务都有时限。
+- 本机：`pre-push` 钩子（`scripts/githooks/pre-push`）每次都跑文档引用检查（`scripts/verify_doc_references.py`），其余的按这次推送改了什么挑（规则和 GitHub 一样，见 `.github/scripts/changed-jobs.sh`）：只改文档不再跑别的；改了命令行跑 ruff、mypy、lint-imports、pytest 和入口；改了窗口代码跑 GUI 的类型检查和单元测试；改了打包相关的文件，再打包一次命令行工具并跑它的冒烟测试。远端已有的分支只看这次新推的提交，新分支和强制推送看整个分支相对 main 的改动；GitHub 总看整个分支。开窗口的端到端测试不在本机跑（太慢，GitHub 上也会跑），`update` 也是开窗口的；会安装程序、改真实 PATH 或已安装程序的测试（`update-install`、`installer-path`）只在 GitHub 上跑，用临时目录、临时注册表项隔离的（如 `user-path`）可以在本机跑。推送的提交都已在远端时跳过。
+- GitHub（`.github/workflows/test.yml`，只在 Windows 上）：按改动挑任务。changes 任务每次都跑文档引用检查和写法检查；cli 任务跑命令行的检查（含 lint-imports）和覆盖率报告；gui 任务跑端到端测试（约 2.5 分钟）和覆盖率报告；installer 任务（构建、PATH 选项、静默安装、更新安装，约 5 分钟）只在依赖、打包、安装器、图标、更新器改了时跑。只改版本号的提交（`.github/scripts/version_only.py`）只跑版本号检查。同一分支上被新推送取代的运行会取消；每个任务都有时限。
 - git 钩子：`sh scripts/githooks/install.sh` 把 `scripts/githooks/` 下的 pre-commit（写法检查）、commit-msg（AI 署名、写法检查）和 pre-push 装进 `.git/hooks/`，见 [writing.md](writing.md)。
 - 本机跑端到端测试：在 `gui/` 下 `node --test --test-concurrency=1 test/e2e.test.js`，用临时的 APPDATA 和 `--user-data`。
 
