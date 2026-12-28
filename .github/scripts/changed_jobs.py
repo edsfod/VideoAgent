@@ -1,0 +1,200 @@
+"""Which test.yml jobs a push needs, from the files it changed.
+
+Usage: python3 .github/scripts/changed_jobs.py [base [head]]; head defaults to HEAD. Prints the jobs and appends
+cli=, gui= and installer= to $GITHUB_OUTPUT (or prints them when run by hand).
+
+The jobs follow how the parts depend on each other: the window drives the real CLI (it must not duplicate its
+logic), and the installer bundles the CLI and the window. CLI code runs cli and gui; window code runs gui; installer
+and packaging changes run installer. Multi-purpose files are classified by their change: pyproject.toml only runs the
+cli job when its dev tools or tool config changed (runtime dependencies or build settings run everything), gui/package.json
+only runs gui when only its scripts changed, and a lockfile follows a dev-only pyproject change. Documentation, workflow
+and tooling config changes run no test job. A file no rule knows runs every job, so a missing rule costs time, never a
+test.
+
+Without a base every job runs. The base is what the branch adds to main (all its commits, also those of runs a later
+push cancelled), what a push to main added, or a pull request's base.
+
+A push to main is a fast-forward to a commit that already passed on its branch, so main repeats nothing, except to fill
+the caches that later branches read (a branch reads only main's caches and its own): the npm and Electron downloads when
+gui/package-lock.json changed, the LGPL FFmpeg when its build script or its cache key changed.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+VERSION_ONLY = Path(__file__).with_name('version_only.py')
+ZERO = '0' * 40
+
+
+def git(*args, check=True):
+  result = subprocess.run(['git', *args], capture_output=True, text=True, encoding='utf-8', errors='replace')
+  if check and result.returncode:
+    raise RuntimeError(f'git {" ".join(args)}: {result.stderr}')
+  return result
+
+
+def show(ref, path):
+  result = subprocess.run(
+    ['git', 'show', f'{ref}:{path}'], capture_output=True, text=True, encoding='utf-8', errors='replace'
+  )
+  return result.stdout if result.returncode == 0 else None
+
+
+def runtime_toml_changed(old_text, new_text):
+  """Whether pyproject.toml changed anything beyond dev dependencies and tool config."""
+  if old_text is None or new_text is None:
+    return True
+  try:
+    old, new = tomllib.loads(old_text), tomllib.loads(new_text)
+  except tomllib.TOMLDecodeError:
+    return True
+
+  def runtime(data):
+    project = dict(data.get('project') or {})
+    project.pop('version', None)
+    tool = data.get('tool') or {}
+    return project, data.get('build-system') or {}, tool.get('setuptools') if isinstance(tool, dict) else None
+
+  return runtime(old) != runtime(new)
+
+
+def gui_package_kind(old_text, new_text):
+  """'scripts' when gui/package.json changed only its scripts section, else 'package'."""
+  if old_text is None or new_text is None:
+    return 'package'
+  try:
+    old, new = json.loads(old_text), json.loads(new_text)
+  except json.JSONDecodeError:
+    return 'package'
+  if not isinstance(old, dict) or not isinstance(new, dict):
+    return 'package'
+  keys = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
+  return 'scripts' if keys and keys <= {'scripts'} else 'package'
+
+
+def classify(file, base, head, pyproject_runtime):
+  if file == 'pyproject.toml':
+    if pyproject_runtime:
+      return 'CLI runtime dependencies or build: all', (True, True, True)
+    return 'CLI dev tooling or tool config: cli', (True, False, False)
+  if file == 'uv.lock':
+    if pyproject_runtime is not None and not pyproject_runtime:
+      return 'lockfile follows pyproject dev tooling: cli', (True, False, False)
+    return 'CLI dependencies or lockfile: all', (True, True, True)
+  if file == 'gui/package.json':
+    if gui_package_kind(show(base, file), show(head, file)) == 'scripts':
+      return 'GUI scripts: gui', (False, True, False)
+    return 'package config or dependencies: gui, installer', (False, True, True)
+  if file in ('gui/test/installer-path.test.js', 'gui/test/update-install.test.js'):
+    return 'installer tests: installer', (False, False, True)
+  if file.startswith('gui/scripts/'):
+    return 'GUI dev scripts: gui', (False, True, False)
+  if file.startswith('gui/'):
+    installer = (
+      file in ('gui/package-lock.json', 'gui/dev-app-update.yml', 'gui/src/updater.js', 'gui/src/update-plan.js',
+               'gui/src/update-signature.js')
+      or file.startswith(('gui/installer/', 'gui/assets/'))
+    )
+    if installer:
+      return 'package, install or update: gui, installer', (False, True, True)
+    return 'window: gui', (False, True, False)
+  if file.startswith('src/'):
+    return 'CLI: cli, gui', (True, True, False)
+  if file.startswith(('tests/', 'scripts/')):
+    return 'CLI tests or maintenance scripts: cli', (True, False, False)
+  if file.startswith(('packaging/', '.github/actions/ffmpeg/')):
+    return 'packaging: installer', (False, False, True)
+  if (
+    file in ('.gitignore', '.gitattributes', 'LICENSE')
+    or file.endswith('.md')
+    or file.startswith(('docs/', 'notes/', '.github/'))
+  ):
+    return 'documentation or tooling config: none', (False, False, False)
+  return 'unknown: all', (True, True, True)
+
+
+def main(argv):
+  base = argv[0] if argv else ''
+  head = argv[1] if len(argv) > 1 else 'HEAD'
+  if not base:
+    event = os.environ.get('EVENT', '')
+    if event == 'pull_request':
+      base = os.environ.get('PR_BASE', '')
+    elif event == 'push':
+      if os.environ.get('REF') == 'main':
+        base = os.environ.get('BEFORE', '')
+      else:
+        result = git('merge-base', 'HEAD', 'origin/main', check=False)
+        base = result.stdout.strip() if result.returncode == 0 else ''
+  if base == ZERO:
+    base = ''
+  if base and git('cat-file', '-e', f'{base}^{{commit}}', check=False).returncode:
+    base = ''
+
+  cli = gui = installer = False
+  if not base:
+    print('no base to compare with: every job runs')
+    cli = gui = installer = True
+  else:
+    changed = [name for name in git('diff', '--name-only', base, head).stdout.splitlines() if name]
+    print(f'files changed since {git("rev-parse", "--short", base).stdout.strip()}:')
+    pyproject_runtime = None
+    if 'pyproject.toml' in changed:
+      pyproject_runtime = runtime_toml_changed(show(base, 'pyproject.toml'), show(head, 'pyproject.toml'))
+    for file in changed:
+      why, (use_cli, use_gui, use_installer) = classify(file, base, head, pyproject_runtime)
+      cli, gui, installer = cli or use_cli, gui or use_gui, installer or use_installer
+      print(f'  {file} ({why})')
+
+  # A release commit (scripts/bump_version.py and its notes) changes nothing but the version where it is written; the
+  # code it carries passed on the commit before, so only the cli job's check that every file agrees runs, and the
+  # release workflow builds the installer itself.
+  if base and (gui or installer):
+    result = subprocess.run(
+      [sys.executable, str(VERSION_ONLY), base, head], capture_output=True, text=True, encoding='utf-8', check=False
+    )
+    if result.returncode == 0 and result.stdout.strip() == 'yes':
+      print('only the version changed: the cli job checks that every file agrees; gui and installer have nothing new to test')
+      cli, gui, installer = True, False, False
+
+  if base and os.environ.get('EVENT') == 'push' and os.environ.get('REF') == 'main' and os.environ.get('SHA'):
+    tested = 0
+    try:
+      result = subprocess.run(
+        [
+          'gh', 'api',
+          f'repos/{os.environ.get("REPO", "")}/actions/runs?head_sha={os.environ["SHA"]}&status=success&per_page=30',
+          '--jq', '[.workflow_runs[] | select(.name == "test" and .head_branch != "main")] | length',
+        ],
+        capture_output=True, text=True, encoding='utf-8', check=False,
+      )
+      tested = int(result.stdout.strip() or '0') if result.returncode == 0 else 0
+    except (OSError, ValueError):
+      tested = 0
+    if tested > 0:
+      print(f'{os.environ["SHA"][:7]} already passed on its branch: main only fills caches that changed')
+      changed = [name for name in git('diff', '--name-only', base, head).stdout.splitlines() if name]
+      cli = gui = installer = False
+      if 'gui/package-lock.json' in changed:
+        gui = installer = True
+      if any(name in ('packaging/ffmpeg/build.sh', '.github/actions/ffmpeg/action.yml') for name in changed):
+        installer = True
+
+  values = f'cli={str(cli).lower()}\ngui={str(gui).lower()}\ninstaller={str(installer).lower()}\n'
+  print(f'jobs: cli={str(cli).lower()} gui={str(gui).lower()} installer={str(installer).lower()}')
+  output = os.environ.get('GITHUB_OUTPUT')
+  if output:
+    with open(output, 'a', encoding='utf-8') as file:
+      file.write(values)
+  else:
+    print(values, end='')
+
+
+if __name__ == '__main__':
+  main(sys.argv[1:])
