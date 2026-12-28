@@ -99,6 +99,11 @@ test.before(async () => {
     },
   });
   page = await app.firstWindow();
+  // firstWindow can precede init() loading settings and env, both needed by the click handler.
+  // renderAbout fills this field only after those awaits. The dialog is still closed here.
+  await page.waitForSelector('#about-text:not(:empty)', { state: 'attached' });
+  await page.click('#open-settings');
+  await page.waitForSelector('#settings[open]');
 });
 
 test.after(async () => {
@@ -112,8 +117,6 @@ test.after(async () => {
 const status = () => page.textContent('#update-status');
 
 test('the startup check refuses a latest.yml that does not match its signature', async () => {
-  await page.click('#open-settings');
-  await page.waitForSelector('#settings[open]');
   await page.waitForFunction(() => /检查更新没有成功/.test(document.querySelector('#update-status').textContent), null, { timeout: 60_000 });
   assert.match(await status(), /测试源 1：/, 'the dead source is reported too');
   assert.match(await status(), /测试源 2：.*签名校验/);
