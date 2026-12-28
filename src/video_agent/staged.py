@@ -30,7 +30,6 @@ MAX_FIXES = 2
 SHORT_S = 20 * 60  # up to this long one conversation is suggested, longer the staged run
 GROUP_S = 300  # neighbouring units are written in one conversation while together they last no longer than this
 DUPLICATE = 0.5  # share of shared 4-character pieces above which two propositions of different units count as one
-SCALE = 2  # single pictures are given at this many times their size: the screen region of a lecture can be 726×410
 OVERLAP = 0.08  # share of the picture a zoomed region reaches past its edges
 REGIONS = {
   '全图': (0, 0, 1, 1),
@@ -228,10 +227,12 @@ def merge(text, patch):
             kept.append((set(left), LABEL.sub('- ' + '、'.join(f'#{n}' for n in left) + ' ', old_line, count=1)))
         else:
           kept.append((theirs, old_line))
-      shown = kept + [(mine, line)]
+      shown = [entry for entry in kept if entry[1].strip('。 ') != '无'] + [(mine, line)]
   shown.sort(key=lambda item: min(item[0]) if item[0] else 0)
   text = replace_section(text, '正文', '\n'.join(merged[k] for k in sorted(merged, key=lambda k: int(k[1:]))))
   if shown:
+    if section(text, '画面') is None:
+      text = text.rstrip() + '\n\n## 画面\n'
     text = replace_section(text, '画面', '\n'.join(line for _, line in shown))
   for name in ('事项', '预设', '需确认', '归属意见', '边界', '补截'):
     if (replaced := section(patch, name)) is not None and section(text, name) is not None:
@@ -415,6 +416,7 @@ class Run:
     self.workspace = Path(workspace)
     self.length = self.manifest.get('duration_s') or media.duration(info)
     self.channel, self.status = channel, status
+    self.sheet_side = 3 if getattr(channel, 'CAN_OPEN_PICTURES', True) else 2
     self.quota_error = None
     root = self.asset / FOLDER
     mode = 'one' if one else 'staged'
@@ -577,7 +579,7 @@ class Run:
     return chosen
 
   def prepare(self, unit, lines, folder=None):
-    """A unit's folder: its transcript with a margin, its picture list, the labelled pictures and the sheets of four."""
+    """A unit's folder: its transcript with a margin, its picture list and numbered overviews."""
     folder = folder or self.dir / 'units' / unit['id']
     if (folder / 'frames.md').is_file():
       return folder
@@ -598,15 +600,13 @@ class Run:
       excerpt.append(line)
     write(folder / 'excerpt.md', '\n'.join(excerpt) + '\n')
     shown = self.pictures_in(start, end)
-    labelled = [folder / 'labelled' / f'{number:03d}.jpg' for number in range(1, len(shown) + 1)]
+    paths = [path for _, _, path in shown]
     texts = [f'#{number} {clock(second)}' for number, (second, _, _) in enumerate(shown, 1)]
-    with ThreadPoolExecutor() as pool:  # an FFmpeg run for each picture
-      list(pool.map(media.label_picture, [path for _, _, path in shown], labelled, texts, [SCALE] * len(shown)))
     listing = [
       f'- #{number} `{clock(second)}` {kind} {posix(path.relative_to(self.asset))}'
       for number, (second, kind, path) in enumerate(shown, 1)
     ]
-    sheets = media.sheets(labelled, 2, folder / 'sheets') if labelled else []
+    sheets = media.sheets(paths, self.sheet_side, folder / 'sheets', labels=texts) if paths else []
     write(folder / 'sheets.txt', '\n'.join(posix(sheet) for sheet in sheets) + '\n')
     write(folder / 'frames.md', '\n'.join(listing or ['（这个单元没有画面）']) + '\n')
     self.say(f'{unit["id"]}：{len(shown)} 张图，{len(sheets)} 张总图')
@@ -616,7 +616,7 @@ class Run:
     """{number: picture path in the video folder} of a unit's list."""
     found = {}
     for line in (read(folder / 'frames.md') or '').splitlines():
-      if match := re.match(r'- #(\d+) `[^`]+` \S+ (\S+)', line):
+      if match := re.match(r'- #(\d+) `[^`]+` \S+ (.+)', line):
         found[int(match[1])] = match[2]
     return found
 
@@ -795,11 +795,7 @@ class Run:
   def unit_prompt(self, unit, folder, run=(), follow=False):
     """The task of writing a unit: the whole of it, with the rules, at the start of a conversation that writes `run`
     (the unit and the neighbours after it); only the unit's own material when it `follow`s the one before."""
-    listing = []
-    for line in read(folder / 'frames.md').splitlines():
-      if match := re.match(r'- #(\d+) (`[^`]+`) (\S+) (\S+)', line):
-        single = folder / 'labelled' / f'{int(match[1]):03d}.jpg'
-        listing.append(f'- #{match[1]} {match[2]} {match[3]} 单张图：{posix(single)}')
+    listing = self.listing(folder)
     own = {
       'title': unit['title'],
       'start': clock(unit['start']),
@@ -895,10 +891,8 @@ class Run:
         problems.append(f'{key} 可能是路标句（只说讲了什么）：{block.splitlines()[0][:80]}')
     return problems
 
-  def body_problems(self, unit, folder, new=()):
-    """Errors in the draft the writer fixes: no items, items off the unit's tree, times outside the unit, picture
-    numbers with no line in 「## 画面」 (but `new` ones, just captured, the writer has not seen yet), pictures hung on
-    items that are not there, links in 正文."""
+  def body_problems(self, unit, folder):
+    """Check the draft and explicit picture references. Unlisted pictures are placed by time."""
     text = read(folder / 'body.md')
     if not text or not blocks(section(text, '正文')):
       return ['没有「## 正文」或没有条目']
@@ -906,11 +900,6 @@ class Run:
     for match in re.finditer(rf'^- \*\*S(\d+)\*\*[^\n]*?`{CLOCK}`', section(text, '正文'), re.MULTILINE):
       if not unit['start'] - MARGIN_S <= seconds(match[2]) <= unit['end'] + MARGIN_S:
         problems.append(f'S{match[1]} 的时间 {match[2]} 不在本单元 {clock(unit["start"])}–{clock(unit["end"])} 里')
-    covered = set()
-    for match in re.finditer(r'#(\d+)(?:\s*[–\-~]\s*#?(\d+))?', section(text, '画面') or ''):
-      covered |= set(range(int(match[1]), int(match[2] or match[1]) + 1))
-    if missing := sorted(set(self.paths(folder)) - covered - set(new)):
-      problems.append('「## 画面」缺这些编号：' + '、'.join(f'#{n}' for n in missing))
     return problems
 
   def own_dropped(self, folder):
@@ -952,7 +941,7 @@ class Run:
     x, y, w, h = self.screen()
     lines = (read(folder / 'frames.md') or '').splitlines()
     lines = [line for line in lines if line.startswith('- #')]
-    number, labelled, told = max(self.paths(folder), default=0), [], []
+    number, paths, texts, told = max(self.paths(folder), default=0), [], [], []
     if self.record['mode'] == 'one':  # numbers run across the whole video there, so a new one is new to every unit
       for other in [self.dir / 'all', *(self.dir / 'units').glob('U*')]:
         number = max(number, max(self.paths(other), default=0))
@@ -960,21 +949,20 @@ class Run:
       number += 1
       raw = folder / 'captured' / f'c-{clock(second).replace(":", "-")}.jpg'
       media.frame_at(self.video, second, raw, video_filter=f'crop={w}:{h}:{x}:{y}')
-      target = folder / 'labelled' / f'{number:03d}.jpg'
-      media.label_picture(raw, target, f'#{number} {clock(second)}', SCALE)
-      labelled.append(target)
+      paths.append(raw)
+      texts.append(f'#{number} {clock(second)}')
       lines.append(f'- #{number} `{clock(second)}` 补截 {posix(raw.relative_to(self.asset))}')
-      told.append(f'- #{number} `{clock(second)}` 补截 单张图：{posix(target)}（要看：{what}）')
+      told.append(f'- #{number} `{clock(second)}` 补截 单张图：{posix(raw)}（要看：{what}）')
     write(folder / 'frames.md', '\n'.join(lines) + '\n')
     count = len(list((folder / 'sheets').glob('extra-*')))
-    sheets = media.sheets(labelled, 2, folder / 'sheets' / f'extra-{count + 1}')
+    sheets = media.sheets(paths, self.sheet_side, folder / 'sheets' / f'extra-{count + 1}', labels=texts)
     with LOCK:
       self.record['captured'].setdefault(unit['id'], []).extend(s for s, _ in wanted)
     self.save()
     self.say(f'{unit["id"]}：补截 {len(wanted)} 张')
     return (
       f'\n\n按你的要求和锚点补截了 {len(wanted)} 张图，拼成了总图：{"、".join(posix(s) for s in sheets)}。'
-      '先用 view_file 在同一步里把总图打开；看不清的格子再打开单张图：\n' + '\n'.join(told)
+      '先用 view_file 在同一步里把总图打开；需要核对细节时再打开单张图：\n' + '\n'.join(told)
     )
 
   def zooms(self, unit, text):
@@ -1129,16 +1117,14 @@ class Run:
       return done['problems'], done['pictures']
     wanted = self.requests(unit, folder, last)
     enlarge, again = self.zooms(unit, last)
-    before = set(self.paths(folder))
     pictures = self.capture(unit, folder, wanted) if wanted else ''
     pictures += self.zoom(unit, folder, enlarge) if enlarge else ''
-    new = set(self.paths(folder)) - before
     raised = self.record.setdefault('raised', {}).setdefault(unit['id'], [])
     fresh = [
       c for c in self.candidates(unit, folder) if c not in raised
     ]  # one answered in 「## 不改」 is not raised again
     raised += fresh
-    problems = self.body_problems(unit, folder, new) + fresh
+    problems = self.body_problems(unit, folder) + fresh
     problems += [
       f'#{n} 已经按原始像素放大过一次，不再放大（原片分辨率是上限）：不能逐字确认的字符删掉，只写结构和大意，标「看不清（原片分辨率不够）」'
       for n in again
@@ -1248,11 +1234,11 @@ class Run:
     return self.finish(units, writing, overwrite)
 
   def listing(self, folder):
-    """A picture list as the writer is given it: number, time, kind and the labelled single picture."""
+    """A picture list as the writer is given it: number, time, kind and the original single picture."""
     found = []
     for line in (read(folder / 'frames.md') or '').splitlines():
-      if match := re.match(r'- #(\d+) (`[^`]+`) (\S+) (\S+)', line):
-        single = folder / 'labelled' / f'{int(match[1]):03d}.jpg'
+      if match := re.match(r'- #(\d+) (`[^`]+`) (\S+) (.+)', line):
+        single = self.asset / match[4]
         found.append(f'- #{match[1]} {match[2]} {match[3]} 单张图：{posix(single)}')
     return found
 

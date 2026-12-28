@@ -29,7 +29,7 @@ FENCE = (
 NOT_SENT = '（没有附上，看总图）'
 TEXT_ONLY = (
   '这次只给文字，没有附任何图片，上面说到的图你都看不到：不要写画面上的内容，不要请求补截或放大；'
-  '「## 画面」里的编号一律写「无用：没有附图」。'
+  '「## 画面」写无，程序根据时间配图，不要把没看到的图判为无用。'
 )
 # A later message in a conversation that may have been given pictures before.
 TEXT_ONLY_LATER = '这条消息只给文字，它新提到的图没有附上，看不到的不要写；前面附过的图照旧。'
@@ -47,6 +47,7 @@ class Channel:
   """The chat channel; `name` is who writes, kept as the source of the summary (网页 AI, DeepSeek 网页)."""
 
   KIND = KIND
+  CAN_OPEN_PICTURES = False  # attachments only
 
   def __init__(self, name=NAME):
     self.NAME = name

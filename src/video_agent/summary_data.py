@@ -4,6 +4,7 @@ readers of text get (the version history, an export) is written from it."""
 
 import html
 import re
+from bisect import bisect_left, bisect_right
 
 CLOCK = r'(\d{1,2}:\d{2}:\d{2})'
 INSIDE = ('支撑', '反驳', '步骤', '展开')  # an item's edge to its parent in the unit
@@ -123,37 +124,66 @@ def read_items(body):
 
 
 def read_pictures(shown, paths):
-  """({'S<n>': [(path, caption)]}, problems) from a unit's 「## 画面」 lines 「#3 用在 S1、S2：caption. 读出（…）：…」;
-  `paths` is {number: picture path}."""
-  found, problems = {}, []
+  """Read explicit placements and exclusions. Missing numbers are not a repair request."""
+  found, excluded, problems = {}, set(), []
   for line in (shown or '').splitlines():
     match = re.match(r'\s*-\s*((?:#\d+(?:\s*[–\-~]\s*#?\d+)?\s*[、,，]?\s*)+)(.*)', line)
-    if not match or not (use := re.match(r'用在\s*((?:S\d+\s*[、,，和]?\s*)+)[:：]?\s*(.*)', match[2].strip())):
+    if not match:
       continue
     numbers = set()
     for span in re.finditer(r'#(\d+)(?:\s*[–\-~]\s*#?(\d+))?', match[1]):
       numbers |= set(range(int(span[1]), int(span[2] or span[1]) + 1))
-    caption = re.split(r'[。.]?\s*读出', use[2], maxsplit=1)[0].strip(' 。.')
-    for key in re.findall(r'S\d+', use[1]):
-      for number in sorted(numbers):
-        if number in paths:
-          found.setdefault(key, []).append((paths[number], caption))
-        else:
-          problems.append(f'#{number} 不在本单元的画面清单里')
-  return found, problems
+    problems.extend(f'#{n} 不在本单元的画面清单里' for n in sorted(numbers - paths.keys()))
+    body = match[2].strip()
+    if body.startswith('无用'):
+      excluded.update(paths[n] for n in numbers if n in paths)
+    elif use := re.match(r'用在\s*((?:S\d+\s*[、,，和]?\s*)+)[:：]?\s*(.*)', body):
+      caption = re.split(r'[。.]?\s*读出', use[2], maxsplit=1)[0].strip(' 。.')
+      for key in re.findall(r'S\d+', use[1]):
+        for number in sorted(numbers):
+          if number in paths:
+            found.setdefault(key, []).append((paths[number], caption))
+    elif not body.startswith('无新内容'):  # older drafts: no extra text to read, still a usable picture
+      problems.append(f'画面 {match[1].strip()} 只写「用在 S<n>」或「无用」，默认配图不用列出')
+  return found, excluded, problems
+
+
+def place_pictures(unit, items, at, pictures, excluded):
+  """The next distinct picture time bounds a display window, not a measured still period.
+  Without an item in that window, put the picture at the unit head as context, not a claim about its content."""
+  if not items:
+    return
+  head = next((item for item in items if item['id'] == 'S0'), items[0])
+  timed = sorted((item for item in items if item['time'] is not None), key=lambda item: item['time'])
+  stamps = [item['time'] for item in timed]
+  starts = sorted(set(at.values()))
+  assigned = {path for group in pictures.values() for path, _ in group}
+  for path, start in at.items():
+    if path in assigned or path in excluded:
+      continue
+    right = bisect_right(starts, start)
+    end = starts[right] if right < len(starts) else unit['end']
+    index = bisect_left(stamps, start)
+    if index < len(stamps) and stamps[index] < end:
+      target, caption = timed[index], '同期画面'
+    else:
+      target, caption = head, '单元画面'
+    pictures.setdefault(target['id'], []).append((path, f'{caption} {clock(start)}'))
 
 
 def unit_data(unit, draft, paths, section, times=None):
   """(the unit as data, problems for its writer); `section` reads a section of the draft; `times` is {number: second}
   of the pictures, so the window can play the video from a picture's moment."""
   items, problems = read_items(section(draft, '正文'))
-  pictures, more = read_pictures(section(draft, '画面'), paths)
+  pictures, excluded, more = read_pictures(section(draft, '画面'), paths)
   at = {paths[number]: second for number, second in (times or {}).items() if number in paths}
+  place_pictures(unit, items, at, pictures, excluded)
   ids = {item['id'] for item in items}
   problems += more + [f'「## 画面」里的 {key} 不存在' for key in pictures if key not in ids]
   for item in items:
     item['pictures'] = [
-      {'path': path, 'caption': caption, 'time': at.get(path)} for path, caption in pictures.get(item['id'], [])
+      {'path': path, 'caption': caption, 'time': at.get(path)}
+      for path, caption in sorted(pictures.get(item['id'], []), key=lambda pair: at.get(pair[0], 0))
     ]
   data = {k: unit[k] for k in ('id', 'start', 'end', 'title', 'kind')} | {'attach': None, 'items': items}
   return data, problems

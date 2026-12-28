@@ -532,58 +532,55 @@ def label_bitmap(text, scale):
   return width, height, bytes(pixels)
 
 
-def label_picture(source, target, text, times=1):
-  """Copies a picture at `times` its size with `text` (digits, '#', ':', '-', spaces) printed in its lower left
-  corner."""
-  width, height = (side * times // 2 * 2 for side in frame_size(probe(source)[1]))
-  label_w, label_h, pixels = label_bitmap(text, max(3, width // 240))
-  Path(target).parent.mkdir(parents=True, exist_ok=True)
-  command = [tool('ffmpeg'), '-y', '-v', 'error', '-i', str(source)]
-  command += ['-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{label_w}x{label_h}', '-i', 'pipe:0']
-  graph = f'[0:v]scale={width}:{height}:flags=lanczos[page];[page][1:v]overlay=0:main_h-overlay_h'
-  command += ['-filter_complex', graph, '-frames:v', '1', '-q:v', '3', str(target)]
-  result = subprocess.run(command, input=pixels, capture_output=True, check=False)
-  if result.returncode or not Path(target).is_file():
-    raise MediaError(f'Could not label {Path(source).name}: {result.stderr.decode(errors="replace").strip()}')
-  return Path(target)
-
-
 # Contact sheets of screen pages for models and chat AIs that take a limited number of images. Anthropic scales larger
 # images down to about this width, so the tiles stay near the size of a typical screen region.
 SHEET_WIDTH = 1568
 
 
-def sheets(paths, side, output_dir, width=SHEET_WIDTH):
+def sheets(paths, side, output_dir, width=SHEET_WIDTH, *, labels=None):
   """Pictures with `side` x `side` pages each, left to right then top to bottom; the last may have blank cells. Every
   cell has the shape of the first picture; one of another shape is fitted into it."""
   output_dir = Path(output_dir)
   output_dir.mkdir(parents=True, exist_ok=True)
-  tile = (width - 6 * (side + 1)) // side // 2 * 2
   first_width, first_height = frame_size(probe(paths[0])[1])
-  height = round(tile * first_height / first_width / 2) * 2
-  fit = (
-    f'scale={tile}:{height}:force_original_aspect_ratio=decrease,pad={tile}:{height}:(ow-iw)/2:(oh-ih)/2:white,setsar=1'
-  )
 
   # One run for each sheet, with its pictures as separate inputs: read as one stream, a picture of another size would
   # make FFmpeg set its filters up again and lose the cells filled so far.
   def sheet(number, cells):
+    # Only labelled overviews shrink the grid on the last sheet. The offset still uses the full grid.
+    grid = math.isqrt(len(cells) - 1) + 1 if labels else side
+    tile = (width - 6 * (grid + 1)) // grid // 2 * 2
+    height = round(tile * first_height / first_width / 2) * 2
+    fit = f'scale={tile}:{height}:force_original_aspect_ratio=decrease,pad={tile}:{height}:(ow-iw)/2:(oh-ih)/2:white,setsar=1'
     graph = ''.join(f'[{i}:v]{fit}[c{i}];' for i in range(len(cells)))
     graph += ''.join(f'[c{i}]' for i in range(len(cells)))
-    graph += f'concat=n={len(cells)}:v=1:a=0,tile={side}x{side}:padding=6:margin=6:color=white'
+    graph += f'concat=n={len(cells)}:v=1:a=0,'
     command = [tool('ffmpeg'), '-y', '-v', 'error']
     command += [part for path in cells for part in ('-i', str(Path(path).resolve()))]
+    pixels = None
+    if labels:
+      # Overlay after scaling, one label frame per cell. The original file stays unmarked for close reading.
+      offset = (number - 1) * side * side
+      names = labels[offset : offset + len(cells)]
+      longest = max(map(len, names))
+      bitmaps = [label_bitmap(name.ljust(longest), 3) for name in names]
+      w, h, _ = bitmaps[0]
+      pixels = b''.join(data for _, _, data in bitmaps)
+      command += ['-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{w}x{h}', '-framerate', '1', '-i', 'pipe:0']
+      graph += (
+        f'setpts=N/TB,pad=iw:ih+{h + 1}:0:0:white[pages];[pages][{len(cells)}:v]overlay=0:main_h-overlay_h:shortest=1,'
+      )
+    graph += f'tile={grid}x{grid}:padding=6:margin=6:color=white'
     target = output_dir / f'sheet-{number:03d}.jpg'
     result = subprocess.run(
       [*command, '-filter_complex', graph, '-frames:v', '1', '-q:v', '3', str(target)],
+      input=pixels,
       capture_output=True,
-      text=True,
-      encoding='utf-8',
-      errors='replace',
       check=False,
     )
     if result.returncode or not target.is_file():
-      raise MediaError(f'FFmpeg could not make contact sheets: {result.stderr.strip() or result.returncode}')
+      error = result.stderr.decode(errors='replace').strip()
+      raise MediaError(f'FFmpeg could not make contact sheets: {error or result.returncode}')
     return target
 
   groups = [paths[start : start + side * side] for start in range(0, len(paths), side * side)]

@@ -462,7 +462,7 @@ def test_a_whole_run_writes_short_neighbours_in_one_conversation_and_saves_the_t
   # a run that is done is not gone on with: the next one starts afresh
   assert staged.Run(video, workspace, status=lambda message: None, channel=channel).dir != run.dir
   # the pictures a unit is told to open have absolute paths, which agy needs
-  shown = re.findall(r'打开这些总图（每格左下角印着编号和时间）：(\S+?)。', channel.prompts[1][0])
+  shown = re.findall(r'打开这些总图（每格下方标有编号和时间）：(\S+?)。', channel.prompts[1][0])
   assert shown and all(Path(path).is_absolute() for path in shown[0].split('、'))
 
 
@@ -789,6 +789,72 @@ def test_partial_fix_keeps_only_merged_units(processed, monkeypatch):
     run.fix_run(units)
   assert list(run.record['fixes']) == ['W-U000000-fix1']
   assert not (run.dir / 'units/U000004/fix-1.md').exists()
+
+
+def test_pictures_default_to_time_windows_with_exceptions_and_unit_context():
+  unit = {'id': 'U000000', 'title': '测试', 'kind': '话题', 'start': 0, 'end': 30}
+  draft = (
+    '## 正文\n- **S0** `事实` 开场\n- **S1** 展开 S0 `事实` `00:00:18` 甲。\n- **S2** 展开 S0 `事实` `00:00:06` 乙。\n'
+  )
+  paths = {n: f'{n} a.jpg' for n in range(1, 7)}
+  times = {1: 0, 2: 6, 3: 6, 4: 12, 5: 17, 6: 25}
+  data, errors = summary_data.unit_data(unit, draft, paths, staged.section, times)
+  assert not errors
+  head, later, earlier = data['items']
+  assert [p['time'] for p in head['pictures']] == [0, 12, 25]
+  assert [p['time'] for p in later['pictures']] == [17]
+  assert [p['time'] for p in earlier['pictures']] == [6, 6]
+  patch = '## 画面\n- #2 用在 S1：图示\n- #3–#4 无用：重复 #2\n- #5 无新内容：旧稿\n'
+  merged, _ = staged.merge(draft, patch)
+  data, errors = summary_data.unit_data(unit, merged, paths, staged.section, times)
+  assert not errors
+  head, later, earlier = data['items']
+  assert [p['time'] for p in head['pictures']] == [0, 25]
+  assert [p['time'] for p in later['pictures']] == [6, 17]
+  assert later['pictures'][0]['caption'] == '图示'
+  assert not earlier['pictures']
+  assert summary_data.read_pictures('- #7 无用：空屏', paths)[2] == ['#7 不在本单元的画面清单里']
+
+
+@pytest.mark.parametrize('one', [True, False])
+def test_no_picture_inventory_needed_for_either_mode(processed, one):
+  class DefaultPictures(OneChannel if one else Channel):
+    def turn(self, *args, **kwargs):
+      result = super().turn(*args, **kwargs)
+      result['response'] = re.sub(r'(?m)^- #.*$', '', result['response'])
+      return result
+
+  channel = DefaultPictures()
+  run = staged.Run(*processed, channel=channel, one=one)
+  run.go()
+  data = json.loads(staged.read(run.dir / 'summary.json'))
+  assert any(item['pictures'] for unit in data['units'] for item in unit['items'])
+  assert not any('-fix' in key and key.startswith('W-') for key in run.record['turns'])
+  assert not list(run.dir.rglob('labelled'))
+  singles = [s for prompt, *_ in channel.prompts for s in re.findall(r'单张图：([^\n]+)', prompt)]
+  assert singles and all(Path(path).is_file() for path in singles)
+
+
+def test_overview_density_and_last_sheet(processed, tmp_path):
+  from video_agent import media, staged_chat
+
+  assert staged.Run(*processed, channel=staged_chat.Channel(), one=True).sheet_side == 2
+  run = staged.Run(*processed, channel=Channel())
+  assert run.sheet_side == 3
+  source = tmp_path / 'test.ppm'
+  source.write_bytes(b'P6\n160 90\n255\n' + bytes([35, 70, 105]) * 160 * 90)
+  for count, grid in ((10, 1), (13, 2), (14, 3)):
+    sheets = media.sheets(
+      [source] * count, run.sheet_side, tmp_path / str(count), labels=[f'#{i + 1}' for i in range(count)]
+    )
+    assert len(sheets) == 2
+
+    # Each row adds a 34-pixel label strip and a 6-pixel gutter.
+    def expected(side):
+      tile = (media.SHEET_WIDTH - 6 * (side + 1)) // side // 2 * 2
+      return (round(tile * 90 / 160 / 2) * 2 + 40) * side + 6
+
+    assert [media.frame_size(media.probe(path)[1])[1] for path in sheets] == [expected(3), expected(grid)]
 
 
 def test_an_empty_fix_is_not_a_decision_and_a_transport_failure_is_not_a_reply(processed, monkeypatch):
