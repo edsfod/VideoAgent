@@ -13,6 +13,8 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 
+from . import quota
+
 
 class SummaryError(RuntimeError):
   pass
@@ -25,25 +27,50 @@ EFFORTS = ('low', 'medium', 'high')
 THINKING_BUDGET = {'low': 2000, 'medium': 8000, 'high': 24000}
 
 
+class _ServerRetry(Retry):
+  # Inspect a 429 ourselves even when it carries Retry-After.
+  RETRY_AFTER_STATUS_CODES = Retry.RETRY_AFTER_STATUS_CODES - {429}
+
+
 def _session():
   http = requests.Session()
-  retry = Retry(
-    4, backoff_factor=3, status_forcelist=[429, 500, 502, 503, 504, 529], allowed_methods=None, raise_on_status=False
+  retry = _ServerRetry(
+    4,
+    backoff_factor=3,
+    status_forcelist=[500, 502, 503, 504, 529],
+    allowed_methods=None,
+    raise_on_status=False,
   )
   for scheme in ('https://', 'http://'):
     http.mount(scheme, HTTPAdapter(max_retries=retry))
   return http
 
 
+def _request(http, url, **options):
+  # A 429 can be either a temporary rate limit or an exhausted account. Inspect it before retrying.
+  retry = Retry(4, backoff_factor=3)
+  while True:
+    quota.check()
+    reply = http.post(url, timeout=600, **options)
+    if reply.status_code != 429 or not retry.total or quota.exhausted(reply.text):
+      return reply
+    reply.close()
+    retry = retry.increment(method='POST', url=url)
+    retry.sleep(reply.raw)
+
+
 def _post(http, url, headers, body):
   try:
-    reply = http.post(url, headers=headers, json=body, timeout=600)
+    reply = _request(http, url, headers=headers, json=body)
   except requests.RequestException as error:
     raise SummaryError(f'{url}: request failed ({type(error).__name__})') from error
   if reply.status_code >= 400:
     raise SummaryError(f'{url}: HTTP {reply.status_code}: {reply.text[:500]}')
   try:
-    return reply.json()
+    answer = reply.json()
+    if isinstance(answer, dict) and answer.get('error'):
+      raise SummaryError(f'{url}: {str(answer["error"])[:500]}')
+    return answer
   except ValueError as error:
     raise SummaryError(f'{url}: response was not valid JSON') from error
 
@@ -54,13 +81,15 @@ def _stream(http, url, headers, body):
   body = body | {'stream': True, 'stream_options': {'include_usage': True}}
   content, reasoning, calls, finish, usage = [], [], {}, None, None
   try:
-    with http.post(url, headers=headers, json=body, timeout=600, stream=True) as reply:
+    with _request(http, url, headers=headers, json=body, stream=True) as reply:
       if reply.status_code >= 400:
         raise SummaryError(f'{url}: HTTP {reply.status_code}: {reply.text[:500]}')
       for line in reply.iter_lines():
         if not line.startswith(b'data:') or line[5:].strip() == b'[DONE]':
           continue  # blank lines and keep-alive comments
         chunk = json.loads(line[5:])
+        if chunk.get('error'):
+          raise SummaryError(f'{url}: {str(chunk["error"])[:500]}')
         usage = chunk.get('usage') or usage
         for choice in chunk.get('choices') or []:
           delta = choice.get('delta') or {}

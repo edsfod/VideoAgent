@@ -4,6 +4,7 @@ writes the parts about the whole (M3); a conversation writes a unit, or a few sh
 from their transcript and pictures and is told in later turns what the program's checks found. The program checks, merges and reads it all into the summary's
 data (summary_data.py); the model only fixes what it is told. State is the files in <video folder>/staged/<run>/, so a run cut short goes on where it stopped."""
 
+import hashlib
 import json
 import re
 import shutil
@@ -15,7 +16,7 @@ from datetime import datetime
 from importlib import resources
 from pathlib import Path
 
-from . import evidence, files, importer, media, processor, staged_agy, summary_data
+from . import evidence, files, importer, media, processor, quota, staged_agy, summary_data
 from . import staged_prompts as prompts
 from .summary_data import blocks, clock, seconds
 
@@ -120,6 +121,17 @@ def unreadable(reply):
   """A fix reply whose 正文 has content but no proposition the merge can read."""
   body = (section(reply, '正文') or '').strip()
   return bool(body) and body != '无' and not blocks(body)
+
+
+def valid_fix(reply):
+  # A reply can clear an obsolete section, but empty boilerplate alone is not a decision about a reported issue.
+  if unreadable(reply):
+    return False
+  if any(section(reply, name) for name in ('事项', '预设', '需确认', '归属意见', '边界')):
+    return True
+  return any(
+    (section(reply, name) or '').strip('。 ') not in ('', '无', '没有') for name in ('正文', '画面', '补截', '不改')
+  )
 
 
 def parse_regular(text):
@@ -358,6 +370,17 @@ def _own_pictures(manifest):
   return sorted(found)
 
 
+def transcript_lines(asset):
+  path = asset / 'transcript.clean.txt'
+  if not path.is_file():
+    path = asset / 'transcript.txt'
+  return [line for line in (read(path) or '').splitlines() if re.match(rf'\[{CLOCK}\]', line)]
+
+
+def transcript_digest(asset):
+  return hashlib.sha256('\n'.join(transcript_lines(asset)).encode()).hexdigest()
+
+
 def open_run(asset, mode, channel):
   """The folder of the video's latest run in `mode` ('one' or 'staged') through `channel` (its KIND, or NAME), when it
   was cut short, or None: such a run is gone on with in the way and through the channel it was begun with. A run begun
@@ -367,7 +390,12 @@ def open_run(asset, mode, channel):
   for run in reversed(runs):
     begun = json.loads(read(run / 'run.json') or '{}')
     if begun.get('mode', 'staged') == mode and begun.get('channel', staged_agy.NAME) == channel:
-      return None if (run / 'imported').is_file() else run
+      if (run / 'imported').is_file():
+        return None
+      digest = begun.get('transcript_sha256')
+      if digest is None or digest != transcript_digest(asset):
+        return None
+      return run
   return None
 
 
@@ -387,6 +415,7 @@ class Run:
     self.workspace = Path(workspace)
     self.length = self.manifest.get('duration_s') or media.duration(info)
     self.channel, self.status = channel, status
+    self.quota_error = None
     root = self.asset / FOLDER
     mode = 'one' if one else 'staged'
     found = open_run(self.asset, mode, getattr(channel, 'KIND', channel.NAME))
@@ -401,6 +430,7 @@ class Run:
     self.dir.mkdir(parents=True, exist_ok=True)
     self.samples = self.asset / processor.SAMPLES  # shared by the video's runs
     self.record = json.loads(read(self.dir / 'run.json') or '{}')
+    self.record.setdefault('transcript_sha256', transcript_digest(self.asset))
     self.record.setdefault('turns', {})
     self.record.setdefault('mode', mode)
     self.record.setdefault('channel', getattr(channel, 'KIND', channel.NAME))  # the chat channel has several names
@@ -422,15 +452,23 @@ class Run:
   # ---- one turn ------------------------------------------------------------------------------------------------------
 
   def turn(self, key, prompt, conversation=None):
+    if self.quota_error:
+      raise quota.Exhausted(self.quota_error)
+    quota.check()
     self.say(f'开始 {key}：{step_name(key)}' + ('（接着原对话）' if conversation else '') + '，等模型回答')
     model = self.record['fix_model'] if re.match(r'W-.*-(fix|dup)', key) else self.record['model']
     try:
       found = self.channel.turn(
         prompt, self.asset, self.dir / 'log' / f'{key}.log', conversation=conversation, model=model
       )
-    except staged_agy.ModelError as error:
-      raise StagedError(str(error)) from error
     except staged_agy.ChannelError as error:
+      if quota.exhausted(error):
+        self.quota_error = f'额度已用完，停止新请求；额度恢复后再运行可继续。{error}'
+        quota.notify(self.quota_error)
+        self.say(self.quota_error)
+        raise quota.Exhausted(self.quota_error) from error
+      if isinstance(error, staged_agy.ModelError):
+        raise StagedError(str(error)) from error
       self.say(f'{key} 失败：{error}')
       return None
     with LOCK:
@@ -452,10 +490,7 @@ class Run:
   # ---- material ------------------------------------------------------------------------------------------------------
 
   def raw_lines(self):
-    path = self.asset / 'transcript.clean.txt'
-    if not path.is_file():
-      path = self.asset / 'transcript.txt'
-    return [line for line in (read(path) or '').splitlines() if re.match(rf'\[{CLOCK}\]', line)]
+    return transcript_lines(self.asset)
 
   def regular(self):
     text = read(self.dir / 'regular.md')
@@ -686,14 +721,16 @@ class Run:
       if found := self.turn('M3', prompt, self.main_conversation()):
         write(self.dir / 'global.md', found['response'])
     whole = read(self.dir / 'global.md')
-    if whole is None or 'M3-fix' in self.record['turns']:
+    if whole is None or self.record.get('global_fixed'):
       return
     problems = self.whole_problems(writing, whole)
-    if problems and (
-      found := self.turn(
+    if problems:
+      found = self.turn(
         'M3-fix', prompts.M3FIX.format(problems='\n'.join(f'- {p}' for p in problems)), self.main_conversation()
       )
-    ):
+      if not found or not any(section(found['response'], name) for name in ('主线', '归属', '推进')):
+        self.reject_fix('M3-fix')
+        raise StagedError('没有收到全局修改；再运行同一条命令接着改')
       for name in ('主线', '归属', '推进'):
         if (again := section(found['response'], name)) is not None:
           whole = (
@@ -702,6 +739,8 @@ class Run:
             else f'{whole.rstrip()}\n\n## {name}\n{again}\n'
           )
       write(self.dir / 'global.md', whole)
+      self.record['global_fixed'] = True
+      self.save()
 
   def whole_problems(self, writing, whole):
     problems, _ = summary_data.whole_problems(
@@ -993,8 +1032,6 @@ class Run:
       return self._fix(unit, folder, key, problems, pictures)
 
   def _fix(self, unit, folder, key, problems, pictures):
-    number = len(list(folder.glob('body.v*.md'))) + 1
-    shutil.copy(folder / 'body.md', folder / f'body.v{number}.md')
     told = ''
     if problems:
       told = '\n\n查出下面这些地方。逐条看：确实有问题的改；查错了的（例如那段字幕确实没有内容）不改，在「## 不改」里说明。\n'
@@ -1002,22 +1039,27 @@ class Run:
     conversation = self.conversation_of(unit)
     named = {'title': unit['title'], 'start': clock(unit['start']), 'end': clock(unit['end'])}
     found = self.turn(key, prompts.FIX.format(pictures=pictures, problems=told, **named), conversation)
-    if found is None or not re.search(r'^##\s', found['response'], re.MULTILINE):  # stopped or empty: ask once more
+    if found is not None and not re.search(r'^##\s', found['response'], re.MULTILINE):  # empty reply: ask once more
       again = self.turn(f'{key}-again', prompts.AGAIN, conversation)
       found = again if again and re.search(r'^##\s', again['response'], re.MULTILINE) else None
     if found and unreadable(found['response']):
       self.say(f'{key} 的正文格式读不进来，要它照格式重写')
-      if (again := self.turn(f'{key}-format', prompts.REFORMAT, conversation)) and not unreadable(again['response']):
-        found = again
-    if found:
-      self.take_fix(folder, key, found['response'], problems, pictures, number)
+      found = self.turn(f'{key}-format', prompts.REFORMAT, conversation)
+    if not found or not valid_fix(found['response']):
+      self.reject_fix(key)
+      raise StagedError(f'{key} 没有收到可用的修改；再运行同一条命令接着改')
+    self.take_fix(folder, key, found['response'], problems, pictures)
     return found
 
-  def take_fix(self, folder, key, reply, problems, pictures, number=None):
-    """Merges a unit's fix reply into its draft, keeping the draft before it as body.v<n>.md."""
-    if number is None:
-      number = len(list(folder.glob('body.v*.md'))) + 1
-      shutil.copy(folder / 'body.md', folder / f'body.v{number}.md')
+  def reject_fix(self, key):
+    # A manual chat replays a saved reply until it is removed. Keep its history, not a failed answer as input.
+    for suffix in ('', '-again', '-format'):
+      (self.dir / 'chat' / f'{key}{suffix}.md').unlink(missing_ok=True)
+
+  def take_fix(self, folder, key, reply, problems, pictures):
+    """Only a merged reply counts as a completed fix."""
+    number = len(list(folder.glob('body.v*.md'))) + 1
+    shutil.copy(folder / 'body.md', folder / f'body.v{number}.md')
     write(folder / f'fix-{number}.md', reply)
     text, changed = merge(read(folder / 'body.md'), reply)
     write(folder / 'body.md', text)
@@ -1031,7 +1073,7 @@ class Run:
 
   def fix_many(self, due, round_):
     """One fix turn for several units of one conversation: {unit id: its part of the reply}. A unit whose part is
-    missing or unreadable is left as it was."""
+    missing or unreadable must be retried before publishing."""
     if len(due) == 1:
       unit, folder, problems, pictures = due[0]
       found = self.fix(unit, folder, f'W-{unit["id"]}-fix{round_}', problems, pictures)
@@ -1056,21 +1098,24 @@ class Run:
       )
     with self.talk(conversation):
       found = self.turn(key, prompts.FIXES.format(units='\n\n'.join(parts)), conversation)
-      if found is None or not re.search(r'^##\s', found['response'], re.MULTILINE):  # stopped or empty
+      if found is not None and not re.search(r'^##\s', found['response'], re.MULTILINE):  # empty reply
         again = self.turn(f'{key}-again', prompts.AGAIN, conversation)
         found = again if again and re.search(r'^##\s', again['response'], re.MULTILINE) else None
     if not found:
-      return {}
+      self.reject_fix(key)
+      raise StagedError(f'{key} 没有收到修改；再运行同一条命令接着改')
     cut = re.split(r'(?m)^\s*=+\s*(U\d{6})\b[^\n]*$', found['response'])
     replies = {cut[i]: cut[i + 1] for i in range(1, len(cut) - 1, 2)}
     taken = {}
     for unit, folder, problems, pictures in due:
       reply = replies.get(unit['id'], '')
-      if not re.search(r'^##\s', reply, re.MULTILINE) or unreadable(reply):
-        self.say(f'{key}：{unit["id"]} 的改动没有交回或读不进来，这一轮不改')
+      if not valid_fix(reply):
         continue
       self.take_fix(folder, f'W-{unit["id"]}-fix{round_}', reply, problems, pictures)
       taken[unit['id']] = reply
+    if missing := [unit['id'] for unit, *_ in due if unit['id'] not in taken]:
+      self.reject_fix(key)
+      raise StagedError(f'{key} 没有收到可用的修改（{"、".join(missing)}）；再运行同一条命令接着改')
     return taken
 
   def check(self, unit, folder, round_, last):
@@ -1125,7 +1170,7 @@ class Run:
       for unit in going:
         folder = self.dir / 'units' / unit['id']
         name = f'W-{unit["id"]}-fix{round_}'
-        if name in self.record['turns'] or name in self.record.get('fixes', {}):  # done before the run stopped
+        if name in self.record.get('fixes', {}):  # done before the run stopped
           lasts[unit['id']] = read(folder / f'fix-{round_}.md') or lasts[unit['id']]
           kept.append(unit)
           continue
@@ -1253,7 +1298,7 @@ class Run:
     if self.regular() is None or self.units() is None:
       raise StagedError('主对话第一轮没有交出标记和单元表')
     lines = self.transcript()
-    if (problems := unit_problems(self.units(), self.length)) and 'M1-fix' not in self.record['turns']:
+    if problems := unit_problems(self.units(), self.length):
       self.m1_fix(problems)
     units = self.units()
     if problems := unit_problems(units, self.length):
@@ -1290,7 +1335,7 @@ class Run:
       repeated = {
         u: p
         for u, p in duplicates([(u['id'], drafts[u['id']]) for u in writing]).items()
-        if f'W-{u}-dup' not in self.record['turns']
+        if f'W-{u}-dup' not in self.record.get('fixes', {})
       }
       by_id = {u['id']: u for u in writing}
       list(

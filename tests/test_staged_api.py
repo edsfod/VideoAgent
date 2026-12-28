@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from video_agent import staged_agy, staged_api
+from video_agent import model_api, staged_agy, staged_api
 
 
 def config(provider, url, model='test-model'):
@@ -187,3 +187,26 @@ def test_a_model_the_provider_does_not_have_stops_the_run_and_a_cut_reply_fails_
 def test_a_provider_that_needs_a_key_says_so_before_the_run(no_proxy):
   with pytest.raises(staged_api.SummaryError, match='No API key'):
     staged_api.Channel(config('anthropic', 'http://127.0.0.1:1'), None)
+
+
+def test_retry_transient_rate_limit_but_not_an_empty_account(fake_model, no_proxy):
+  server = fake_model(
+    [
+      {'_status': 429, 'message': 'rate limit reached'},
+      {'_status': 429, 'error': {'code': 'insufficient_quota'}},
+      {'unexpected': 'third request'},
+    ]
+  )
+  with model_api._session() as http, pytest.raises(model_api.SummaryError, match='insufficient_quota'):
+    model_api._post(http, server.url, {}, {})
+  assert len(server.requests) == 2
+
+
+def test_quota_error_inside_a_stream_stops_the_channel(folder, fake_model, no_proxy):
+  asset, log = folder
+  server = fake_model([{'_stream': [{'error': {'code': 'insufficient_quota'}}]}])
+  channel = staged_api.Channel(config('deepseek', server.url), 'test-key')
+  for _ in range(2):
+    with pytest.raises(staged_agy.ChannelError, match='insufficient_quota'):
+      channel.turn('写', asset, log)
+  assert len(server.requests) == 1

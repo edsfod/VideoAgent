@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import files
+from . import files, quota
 
 NAME = 'agy'
 MODEL = 'gemini-4-hydrogen-high'  # the fast tier; gemini-3.8-flash is offered to Enterprise accounts only
@@ -96,6 +96,7 @@ def turn(prompt, workspace, log, *, conversation=None, model=MODEL, limit_s=LIMI
     except ChannelError as error:
       if (
         isinstance(error, ModelError)
+        or quota.exhausted(error)
         or not any(sign in str(error) for sign in ('empty conversation id', 'exited before'))
         or attempt == 2
       ):

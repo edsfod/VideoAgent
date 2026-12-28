@@ -195,3 +195,18 @@ test('a download that only found a list ends done, holding the list for the wind
   const again = tasks.retry(download.id).task;
   assert.deepEqual(again.lists, [], 'a retry starts without the old result');
 });
+
+test('quota exhaustion stops queued summaries on that route only, without preventing a manual retry', () => {
+  const { tasks, add, started } = queue();
+  const summary = (video, route = 'codex') => add({ video, route, kind: 'summary' });
+  const first = summary('a');
+  const running = summary('b');
+  const waiting = summary('c');
+  const other = summary('d', 'api');
+  tasks.exited(first.id, 75);
+  assert.deepEqual(started, [first.id, running.id, other.id]);
+  assert.equal(tasks.get(waiting.id).status, 'stopped');
+  assert.match(tasks.get(waiting.id).output[0][1], /额度/);
+  tasks.exited(running.id, 75);
+  assert.equal(tasks.retry(waiting.id).task.status, 'running');
+});

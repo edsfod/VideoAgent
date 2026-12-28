@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import files, model_api
+from . import files, model_api, quota
 from .model_api import SummaryError
 from .staged_agy import REFUSAL, ChannelError, ModelError
 
@@ -35,6 +35,7 @@ class Channel:
 
   def __init__(self, config, key):
     self.config, self.key = config, key
+    self.quota_error = None
     self.provider = model_api.provider(config, key)  # a missing key is said before the run starts
     self.NAME = '模型 API'
     self.MODEL = self.FIX_MODEL = config['model']
@@ -60,12 +61,17 @@ class Channel:
     with _Log(log, config) as out:
       out.write('user', prompt)
       while True:
+        if self.quota_error:
+          raise ChannelError(self.quota_error)
         try:
           reply = self.provider.send(
             http, config, self.key, SYSTEM, messages, [VIEW_FILE], max_tokens=MAX_TOKENS, cache=True
           )
         except SummaryError as error:
           out.write('error', str(error))
+          if quota.exhausted(error):
+            self.quota_error = str(error)
+            raise ChannelError(self.quota_error) from error
           if calls == 0 and _unknown_model(str(error)):
             raise ModelError(f'模型 {config["model"]} 用不了（服务商的模型见 video-agent models）：{error}') from error
           raise ChannelError(str(error)) from error

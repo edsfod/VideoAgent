@@ -123,6 +123,28 @@ function removeLeftovers(video) {
   }
 }
 
+// Concurrent summaries on the same route share the CLI's quota notice. No credentials or permanent lock.
+const allowances = new Map();
+
+function summaryOptions(route) {
+  let group = allowances.get(route);
+  if (!group) {
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'video-agent-quota-'));
+    group = { dir, file: path.join(dir, 'notice'), users: 0 };
+    allowances.set(route, group);
+  }
+  group.users++;
+  return {
+    env: { VA_QUOTA_FILE: group.file },
+    onClose() {
+      if (--group.users === 0) {
+        allowances.delete(route);
+        fs.rmSync(group.dir, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
 function startTask(task) {
   if (task.kind === 'summary' && task.route === 'deepseek') return chatRounds.startDeepSeek(task);
   // The staged run is the CLI's own (summarize --staged), through agy, the model API or another command line.
@@ -133,6 +155,7 @@ function startTask(task) {
   const [command, ...prefix] = cliCommand();
   const args = [...prefix, ...cliArgs(task)];
   const options = { cwd: task.workspace, title: task.title };
+  if (task.kind === 'summary') return startJob(task.id, command, args, { ...options, ...summaryOptions(task.route) });
   // A second later: FFmpeg, killed with the tree, may hold the file a moment longer than the CLI.
   if (task.kind === 'compress') options.onClose = () => task.stopping && setTimeout(() => removeLeftovers(task.video), 1000);
   const site = task.kind === 'download' && accounts.siteOf(task.url);

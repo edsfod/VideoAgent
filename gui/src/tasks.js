@@ -132,7 +132,17 @@ class TaskQueue {
 
   exited(id, code) {
     const task = this.get(id);
-    if (task && task.status === 'running') this.finish(task, code);
+    if (!task || task.status !== 'running') return;
+    if (task.kind === 'summary' && code === 75) {
+      // Stop the rest of this batch before finish() frees the slot. Manual retry is still available.
+      for (const other of this.tasks) {
+        if (other.kind !== 'summary' || other.route !== task.route || other.status !== 'queued') continue;
+        this.output(other.id, 'stderr', '同一通道的额度已用完，未发出请求。额度恢复后可重试。\n');
+        other.status = 'stopped';
+        other.ended = Date.now();
+      }
+    }
+    this.finish(task, code);
   }
 
   finish(task, code) {

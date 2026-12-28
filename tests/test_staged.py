@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from video_agent import cli, staged, staged_agy, summary_data, versions
+from video_agent import cli, quota, staged, staged_agy, summary_data, versions
 from video_agent.evidence import SUMMARY_NAME
 from video_agent.processor import process_video
 
@@ -678,7 +678,8 @@ def test_a_run_left_for_a_new_one_does_not_come_back_once_the_new_one_is_saved(t
   def run(name, saved):
     folder = tmp_path / staged.FOLDER / name
     folder.mkdir(parents=True)
-    (folder / 'run.json').write_text('{"mode": "one", "channel": "chat"}', encoding='utf-8')
+    record = {'mode': 'one', 'channel': 'chat', 'transcript_sha256': staged.transcript_digest(tmp_path)}
+    (folder / 'run.json').write_text(json.dumps(record), encoding='utf-8')
     if saved:
       (folder / 'imported').write_text('', encoding='utf-8')
     return folder
@@ -710,3 +711,93 @@ def test_a_summarys_data_still_counts_when_a_path_is_written_anew_in_both(tmp_pa
   assert versions.data_of(target)['video'] == '视频：y'
   target.write_text(target.read_text(encoding='utf-8') + '\n手改的一行\n', encoding='utf-8')
   assert versions.data_of(target) is None
+
+
+def test_resume_uses_only_the_same_effective_transcript(processed):
+  run = staged.Run(*processed, channel=Channel())
+  assert staged.Run(*processed, channel=Channel()).dir == run.dir
+  staged.write(run.asset / 'transcript.clean.txt', '[00:00:00] 新的字幕')
+  fresh = staged.Run(*processed, channel=Channel())
+  assert fresh.dir != run.dir and (run.dir / 'run.json').is_file()
+  assert staged.Run(*processed, channel=Channel()).dir == fresh.dir
+  del fresh.record['transcript_sha256']
+  fresh.save()
+  assert staged.Run(*processed, channel=Channel()).dir != fresh.dir
+
+
+def test_quota_stops_followups_and_other_jobs_on_the_same_route(processed, monkeypatch, tmp_path):
+  monkeypatch.setenv('VA_QUOTA_FILE', str(tmp_path / 'notice'))
+  calls = []
+
+  class Limited(Channel):
+    def turn(self, *args, **kwargs):
+      calls.append(1)
+      raise staged_agy.ChannelError('You’ve hit your usage limit. Try again at 5:04 PM.')
+
+  run = staged.Run(*processed, channel=Limited())
+  other = staged.Run(*processed, channel=Limited(), restart=True)
+  for job in (run, run, other):
+    with pytest.raises(quota.Exhausted, match='5:04 PM'):
+      job.turn('M1', 'test')
+  assert len(calls) == 1
+  assert not quota.exhausted('HTTP 429: rate limit reached')
+
+
+def test_failed_fix_is_not_published_and_resumes_even_if_turn_was_recorded(processed, monkeypatch):
+  channel = Channel()
+  run = staged.Run(*processed, channel=channel)
+  original = run.turn
+
+  def broken(key, *args):
+    if key.startswith('W-') and '-fix' in key:
+      run.record['turns'][key] = {}
+      run.save()
+      return {'response': '## 正文\n读不进来的回答'}
+    return original(key, *args)
+
+  monkeypatch.setattr(run, 'turn', broken)
+  monkeypatch.setattr(run, 'check', lambda unit, *_: (['问题'] if unit['id'] == 'U000000' else [], ''))
+  with pytest.raises(staged.StagedError, match='修改'):
+    run.go()
+  assert not (run.dir / 'imported').exists()
+  resumed = staged.Run(*processed, channel=channel)
+  assert resumed.dir == run.dir
+  sent = []
+  monkeypatch.setattr(
+    resumed, 'check', lambda unit, folder, n, last: (['问题'] if n == 1 and unit['id'] == 'U000000' else [], '')
+  )
+
+  def fixed(key, *args):
+    sent.append(key)
+    return {'response': '## 不改\n检查有误'}
+
+  monkeypatch.setattr(resumed, 'turn', fixed)
+  resumed.fix_run(resumed.units())
+  assert sent == ['W-U000000-fix1']
+  assert 'W-U000000-fix1' in resumed.record['fixes']
+
+
+def test_partial_fix_keeps_only_merged_units(processed, monkeypatch):
+  run = staged.Run(*processed, channel=Channel())
+  units = [{'id': f'U00000{s}', 'title': '测试', 'start': s, 'end': s + 4} for s in (0, 4)]
+  for unit in units:
+    staged.write(run.dir / 'units' / unit['id'] / 'body.md', DRAFT)
+    run.record['turns'][f'W-{unit["id"]}'] = {'conversation': 'shared'}
+  monkeypatch.setattr(run, 'check', lambda *args: (['问题'], ''))
+  monkeypatch.setattr(run, 'turn', lambda *args: {'response': '===== U000000 =====\n## 不改\n检查有误'})
+  with pytest.raises(staged.StagedError, match='U000004'):
+    run.fix_run(units)
+  assert list(run.record['fixes']) == ['W-U000000-fix1']
+  assert not (run.dir / 'units/U000004/fix-1.md').exists()
+
+
+def test_an_empty_fix_is_not_a_decision_and_a_transport_failure_is_not_a_reply(processed, monkeypatch):
+  assert not staged.valid_fix('## 正文\n无\n## 画面\n无\n## 补截\n无\n## 不改\n无')
+  assert staged.valid_fix('## 不改\n- 过渡句没有新内容。')
+  run = staged.Run(*processed, channel=Channel())
+  sent = []
+  monkeypatch.setattr(run, 'turn', lambda key, *_: sent.append(key))
+  unit = {'id': 'U000000', 'start': 0, 'end': 4, 'title': '测试'}
+  with pytest.raises(staged.StagedError, match='修改'):
+    run.fix(unit, run.dir, 'W-U000000-fix1', ['问题'])
+  assert sent == ['W-U000000-fix1']

@@ -16,6 +16,7 @@ from . import (
   files,
   pictures,
   processor,
+  quota,
   relocation,
   removal,
   settings,
@@ -1189,5 +1190,7 @@ def main(argv=None):
     return run(args)
   except KeyboardInterrupt:
     return 130
+  except quota.Exhausted as error:
+    parser.exit(75, f'{parser.prog}: {error}\n')
   except (OSError, MediaError, RuntimeError, ValueError) as error:
     parser.exit(2, f'{parser.prog}: error: {error}\n')
