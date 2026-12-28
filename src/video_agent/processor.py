@@ -110,7 +110,10 @@ def _copy_candidates(candidates, target, prefix):
     name = f'{prefix}-{number:03d}-{_stamp(item["time_s"])}.jpg'
     path = target / name
     shutil.copyfile(item['path'], path)
-    result.append({'time_s': round(item['time_s'], 3), 'path': path})
+    copied = {'time_s': round(item['time_s'], 3), 'path': path}
+    if 'stayed_s' in item:
+      copied['stayed_s'] = round(item['stayed_s'], 3)
+    result.append(copied)
   return result
 
 
@@ -640,7 +643,7 @@ def _process_locked(
       'warning': warning,
     },
     'options': _options(interval, scene_threshold, max_frames),
-    'screen_pages': [{'time_s': item['time_s'], 'path': item['path'].relative_to(asset).as_posix()} for item in pages],
+    'screen_pages': [item | {'path': item['path'].relative_to(asset).as_posix()} for item in pages],
     'limits': {
       'frames': frame_limit,
       'frames_found': len(frame_candidates),

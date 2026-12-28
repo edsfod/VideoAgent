@@ -421,8 +421,13 @@ def screen_pages(video, output_dir, region_filter, stable=PAGE_STABLE_S, duratio
   if samples:
     (folder / 'gray.part').replace(folder / 'gray.raw')
   # A page lasts until the next end event; the last one may run to the end of the video.
-  ends = iter([value for kind, value in events if kind == 'end'] + [math.inf] * len(starts))
-  pages = [{'time_s': start, 'path': path, 'stayed_s': next(ends) - start} for start, path in zip(starts, paths)]
+  ends = [value for kind, value in events if kind == 'end']
+  if len(ends) < len(starts):
+    ends.append(duration_s or duration(probe(video)[1]))
+  pages = [
+    {'time_s': start, 'path': path, 'stayed_s': max(0, end - start)}
+    for start, path, end in zip(starts, paths, ends, strict=True)
+  ]
   return merge_similar(pages, output_dir, duration_s)
 
 

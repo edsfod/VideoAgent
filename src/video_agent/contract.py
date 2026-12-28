@@ -66,6 +66,10 @@ class Picture(TypedDict):
   path: str  # relative to the video's folder, with /
 
 
+class ScreenPage(Picture):
+  stayed_s: NotRequired[float]
+
+
 class PointedFrame(Picture):  # frames taken for pointing words, in manifests written by 1.1.0 and earlier
   text: str
 
@@ -115,7 +119,7 @@ class Manifest(TypedDict):
   layout: NotRequired[Layout]
   pointed_frames: NotRequired[list[PointedFrame]]
   options: NotRequired[Options]
-  screen_pages: NotRequired[list[Picture]]
+  screen_pages: NotRequired[list[ScreenPage]]
   limits: NotRequired[Limits]
   representative_frames: list[Picture]
   slide_extraction: SlideExtraction

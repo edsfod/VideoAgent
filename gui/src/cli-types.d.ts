@@ -46,6 +46,12 @@ export interface Picture {
   path: string;
 }
 
+export interface ScreenPage {
+  time_s: number;
+  path: string;
+  stayed_s?: number;
+}
+
 export interface PointedFrame {
   time_s: number;
   path: string;
@@ -97,7 +103,7 @@ export interface Manifest {
   layout?: Layout;
   pointed_frames?: PointedFrame[];
   options?: Options;
-  screen_pages?: Picture[];
+  screen_pages?: ScreenPage[];
   limits?: Limits;
   representative_frames: Picture[];
   slide_extraction: SlideExtraction;

@@ -127,6 +127,8 @@ def merge(pages, thumbs, long_s):
       first = firsts[-1]
       if differ(first, thumb, width, height) < SAME_PAGE or added(first, thumb):
         merged[-1]['path'] = page['path']
+        if 'stayed_s' in page:
+          merged[-1]['stayed_s'] += page['stayed_s']
         continue
       if scrolled(first, thumb, width, height):
         continue

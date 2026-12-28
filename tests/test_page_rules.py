@@ -61,6 +61,7 @@ def test_merge_keeps_new_pages_and_drops_repeats_and_passing_states():
   ]
   pages = [{'time_s': time, 'path': name, 'stayed_s': stayed} for name, time, stayed, _ in shown]
   kept = merge(pages, [thumb for *_, thumb in shown], page_rules.LONG_S)
+  assert [item['stayed_s'] for item in kept] == [60, 30, 2]
   assert [(item['time_s'], item['path']) for item in kept] == [(0, 'a, marked'), (60, 'b'), (122, 'inverted')]
 
 

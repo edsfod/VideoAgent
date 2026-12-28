@@ -143,6 +143,7 @@ def test_an_addition_to_a_page_keeps_the_fuller_picture(tmp_path):
   graph = _boxes((20, 20, 200, 80, 0, 20), (230, 20, 40, 12, 8, 20), (60, 110, 220, 60, 20, 30))
   pages, _ = media.screen_pages(_video(tmp_path, 'addition', graph), tmp_path / 'pages', 'null')
   assert [round(page['time_s']) for page in pages] == [0, 20]
+  assert [round(page['stayed_s']) for page in pages] == [20, 10]
   assert pages[0]['path'].name != 'page-00001.jpg', 'the later, more complete picture of the first page is kept'
 
 

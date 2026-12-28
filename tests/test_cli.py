@@ -807,3 +807,4 @@ def test_autoslides_extractor_finds_the_screen_pages_where_installed(sample_vide
   assert cli.main(['process', str(sample_video), '-o', str(workspace), '--json', '--force', '--no-extract-slides']) == 0
   manifest = json.loads((asset_folder(workspace, sample_video.resolve()) / 'manifest.json').read_text(encoding='utf-8'))
   assert not manifest['slide_extraction']['enabled'] and manifest['screen_pages'], 'turned off: our own page search'
+  assert all(0 < page['stayed_s'] <= manifest['duration_s'] for page in manifest['screen_pages'])
