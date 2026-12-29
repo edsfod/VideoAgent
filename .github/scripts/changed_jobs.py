@@ -12,7 +12,9 @@ and tooling config changes run no test job. A file no rule knows runs every job,
 test.
 
 Without a base every job runs. The base is what the branch adds to main (all its commits, also those of runs a later
-push cancelled), what a push to main added, or a pull request's base.
+push cancelled), what a push to main added since the last successful main run, or a pull request's base. A push to
+main compares with the latest successful `test` run on main, so commits of a cancelled or failed run are covered by
+the next one.
 
 A push to main is a fast-forward to a commit that already passed on its branch, so main repeats nothing, except to fill
 the caches that later branches read (a branch reads only main's caches and its own): the npm and Electron downloads when
@@ -44,6 +46,32 @@ def show(ref, path):
     ['git', 'show', f'{ref}:{path}'], capture_output=True, text=True, encoding='utf-8', errors='replace'
   )
   return result.stdout if result.returncode == 0 else None
+
+
+def latest_main_success(repo, head):
+  """Head SHA of the newest successful `test` run on main that is an ancestor of head, or ''."""
+  if not repo or not os.environ.get('GH_TOKEN'):
+    return ''
+  try:
+    result = subprocess.run(
+      [
+        'gh', 'api',
+        f'repos/{repo}/actions/workflows/test.yml/runs?branch=main&status=success&per_page=30',
+      ],
+      capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30, check=False,
+    )
+    if result.returncode:
+      return ''
+    runs = json.loads(result.stdout).get('workflow_runs') or []
+  except (OSError, subprocess.TimeoutExpired, ValueError):
+    return ''
+  for run in runs:
+    candidate = run.get('head_sha') or ''
+    if not candidate or git('cat-file', '-e', f'{candidate}^{{commit}}', check=False).returncode:
+      continue
+    if git('merge-base', '--is-ancestor', candidate, head, check=False).returncode == 0:
+      return candidate
+  return ''
 
 
 def runtime_toml_changed(old_text, new_text):
@@ -128,7 +156,7 @@ def main(argv):
       base = os.environ.get('PR_BASE', '')
     elif event == 'push':
       if os.environ.get('REF') == 'main':
-        base = os.environ.get('BEFORE', '')
+        base = latest_main_success(os.environ.get('REPO', ''), head)
       else:
         result = git('merge-base', 'HEAD', 'origin/main', check=False)
         base = result.stdout.strip() if result.returncode == 0 else ''

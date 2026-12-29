@@ -1,5 +1,6 @@
 """CI job selection of .github/scripts/changed_jobs.py, run on small git repositories."""
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -66,6 +67,13 @@ def jobs(root, base):
     [sys.executable, str(SCRIPT), base, head], cwd=root, capture_output=True, text=True, encoding='utf-8', check=True
   )
   return next(line for line in result.stdout.splitlines() if line.startswith('jobs: '))
+
+
+def changed_jobs_module():
+  spec = importlib.util.spec_from_file_location('changed_jobs_under_test', SCRIPT)
+  module = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(module)
+  return module
 
 
 def test_docs_gitignore_and_workflow_run_no_test_job(tmp_path):
@@ -179,3 +187,53 @@ def test_version_only_commit_runs_only_cli(tmp_path):
   }
   commit(tmp_path, changed)
   assert jobs(tmp_path, base) == 'jobs: cli=true gui=false installer=false'
+
+
+def test_main_push_compares_with_the_last_successful_main_run(tmp_path, monkeypatch, capsys):
+  base = make_repo(tmp_path)
+  commit(tmp_path, {'src/video_agent/extra.py': 'x = 1\n'})
+  head = commit(tmp_path, {DOCS + 'guide.md': 'only docs after the middle commit\n'})
+  module = changed_jobs_module()
+  real_run = module.subprocess.run
+
+  def fake_run(args, **kwargs):
+    if args and args[0] == 'gh':
+      return subprocess.CompletedProcess(args, 0, json.dumps({'workflow_runs': [{'head_sha': base}]}), '')
+    return real_run(args, **kwargs)
+
+  monkeypatch.setattr(module.subprocess, 'run', fake_run)
+  monkeypatch.setenv('EVENT', 'push')
+  monkeypatch.setenv('REF', 'main')
+  monkeypatch.setenv('SHA', head)
+  monkeypatch.setenv('REPO', 'example/demo')
+  monkeypatch.setenv('GH_TOKEN', 'test-token')
+  monkeypatch.delenv('BEFORE', raising=False)
+  monkeypatch.chdir(tmp_path)
+  module.main([])
+  out = capsys.readouterr().out
+  # The middle commit changed CLI code, so comparing with the last success covers cli and gui even when head only
+  # touches docs; comparing with BEFORE would skip both.
+  assert 'jobs: cli=true gui=true installer=false' in out
+
+
+def test_main_push_runs_all_jobs_when_no_main_run_is_available(tmp_path, monkeypatch, capsys):
+  make_repo(tmp_path)
+  head = commit(tmp_path, {DOCS + 'guide.md': 'docs\n'})
+  module = changed_jobs_module()
+  real_run = module.subprocess.run
+
+  def fake_run(args, **kwargs):
+    if args and args[0] == 'gh':
+      return subprocess.CompletedProcess(args, 1, '', 'gh failed')
+    return real_run(args, **kwargs)
+
+  monkeypatch.setattr(module.subprocess, 'run', fake_run)
+  monkeypatch.setenv('EVENT', 'push')
+  monkeypatch.setenv('REF', 'main')
+  monkeypatch.setenv('SHA', head)
+  monkeypatch.setenv('REPO', 'example/demo')
+  monkeypatch.setenv('GH_TOKEN', 'test-token')
+  monkeypatch.delenv('GITHUB_OUTPUT', raising=False)
+  monkeypatch.chdir(tmp_path)
+  module.main([])
+  assert 'jobs: cli=true gui=true installer=true' in capsys.readouterr().out

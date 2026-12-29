@@ -35,8 +35,18 @@ jobs:
           test -f "docs/releases/$GITHUB_REF_NAME.md"
       - run: npm ci
         working-directory: gui
-      - run: npm run dist
+      - name: Build installer
         working-directory: gui
+        run: |
+          for i in 1 2 3; do
+            if npm run dist; then exit 0; fi
+            if [ "$i" -lt 3 ]; then
+              echo "::warning::npm run dist failed (attempt $i/3), retrying in 30s"
+              rm -rf dist
+              sleep 30
+            fi
+          done
+          exit 1
       # The packaged app's smoke tests (the e2e tests that reach what packaging changes, and the update tests; about 30
       # seconds), since branch CI runs the installer job only for changes to packaging (changed-jobs.sh).
       - run: |

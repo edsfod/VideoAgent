@@ -28,8 +28,9 @@ npm run screenshots -- <工作区> <视频>   # 重新生成 README 的截图
 
 ## 在哪里跑
 
+- 门禁位置（日常直接推 main、发布前等 CI 通过）见 [ADR-0017](adr/0017-release-gate.md)。
 - 本机：`pre-push` 钩子（`scripts/githooks/pre-push`）只跑秒级静态检查：文档引用检查（`scripts/verify_doc_references.py`）、写法检查（`scripts/lint_writing.py`）、命令行的 ruff、格式、mypy、lint-imports，以及 GUI 的类型检查；不在 push 上跑测试和打包。推送的提交都已在远端，或工作区有未提交改动时跳过并说明。
-- GitHub（`.github/workflows/test.yml`，只在 Windows 上）：按改动挑任务（路由规则在 `.github/scripts/changed_jobs.py`）。changes 任务每次都跑文档引用检查和写法检查；cli 任务跑命令行的检查（含 lint-imports）和覆盖率报告；gui 任务跑端到端测试（约 2.5 分钟）和覆盖率报告；installer 任务（构建、PATH 选项、静默安装、更新安装，约 5 分钟）只在运行时依赖、打包、安装器、图标、更新器改了时跑；只改 dev 依赖/工具配置、GUI 的 npm scripts、文档或 CI 配置不会拉起无关任务。只改版本号的提交（`.github/scripts/version_only.py`）只跑版本号检查。同一分支上被新推送取代的运行会取消；每个任务都有时限。
+- GitHub（`.github/workflows/test.yml`）：按改动挑任务（路由规则在 `.github/scripts/changed_jobs.py`；`workflow_dispatch` 手动运行跑全部任务）。changes 任务在 Ubuntu 上跑文档引用检查和写法检查；cli、gui、installer 任务在 Windows 上。cli 任务跑命令行的检查（含 lint-imports）和覆盖率报告；gui 任务跑类型检查、单测覆盖率报告（`npm run coverage`）和窗口测试（`npm run test:window`，端到端与更新测试）；installer 任务（构建、PATH 选项、静默安装、更新安装）只在运行时依赖、打包、安装器、图标、更新器改了时跑；只改 dev 依赖/工具配置、GUI 的 npm scripts、文档或 CI 配置不会拉起无关任务。只改版本号的提交（`.github/scripts/version_only.py`）只跑版本号检查。同一分支上被新推送取代的运行会取消，main 上以最近一次成功的运行作为比较基准，被取消的中间提交由下一次运行覆盖；每个任务都有时限。
 - git 钩子：`sh scripts/githooks/install.sh` 把 `scripts/githooks/` 下的 pre-commit（写法检查）、commit-msg（AI 署名、写法检查）和 pre-push 装进 `.git/hooks/`，见 [writing.md](writing.md)。
 - 本机跑端到端测试：在 `gui/` 下 `node --test --test-concurrency=1 test/e2e.test.js`，用临时的 APPDATA 和 `--user-data`。
 

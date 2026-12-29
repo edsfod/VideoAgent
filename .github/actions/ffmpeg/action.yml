@@ -5,6 +5,11 @@ description: >-
   non-comment commands change (docs/distribution-design.md). Expects the repository checked out. The cache key's "2"
   marks trees that carry build/ffmpeg/BUILD-HASH, which fetch.sh needs to take a tree.
 
+outputs:
+  built:
+    description: 'true when this run compiled FFmpeg instead of using the cache or prebuilt archive'
+    value: ${{ steps.built.outputs.built }}
+
 runs:
   using: composite
   steps:
@@ -23,6 +28,14 @@ runs:
           echo "ready=true" >> "$GITHUB_OUTPUT"
         else
           echo "ready=false" >> "$GITHUB_OUTPUT"
+        fi
+    - id: built
+      shell: bash
+      run: |
+        if [ "${{ steps.fetch.outputs.ready }}" = "true" ]; then
+          echo "built=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "built=true" >> "$GITHUB_OUTPUT"
         fi
     - if: steps.fetch.outputs.ready != 'true'
       uses: msys2/setup-msys2@v2

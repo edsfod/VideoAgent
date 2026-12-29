@@ -4,9 +4,11 @@ on:
   push:
     branches: ['**'] # not tags: a release tag points at a commit that passed CI on its branch
   pull_request:
+  workflow_dispatch: # manual run: no push base, so every job runs
 
 # A newer push to the same branch replaces a run still going, so a fixed intermediate commit does not report a
-# failure. The cli, gui and installer jobs all take the LGPL FFmpeg the installer ships (.github/actions/ffmpeg): from
+# failure. On main the base is the last successful main run, so commits of a cancelled intermediate run are covered by
+# the next run. The cli, gui and installer jobs all take the LGPL FFmpeg the installer ships (.github/actions/ffmpeg): from
 # the cache or the prebuilt archive in seconds; only a real change to packaging/ffmpeg/build.sh compiles it, about 22
 # minutes in each job, until its prebuilt archive is published (docs/development.md).
 #
@@ -93,9 +95,9 @@ jobs:
         working-directory: gui
       - run: npm run typecheck
         working-directory: gui
-      - run: npm test
-        working-directory: gui
       - run: npm run coverage
+        working-directory: gui
+      - run: npm run test:window
         working-directory: gui
 
   installer:
@@ -106,11 +108,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/ffmpeg
+        id: ffmpeg
       # Kept as a CI artifact for inspecting or packaging a newly compiled FFmpeg before publishing a prebuilt archive.
       - uses: actions/upload-artifact@v7
+        if: steps.ffmpeg.outputs.built == 'true'
         with:
           name: ffmpeg-lgpl
           path: build/ffmpeg
+          retention-days: 30
       - uses: astral-sh/setup-uv@v10.3.0
       - uses: actions/setup-node@v6
         with:
@@ -126,8 +131,22 @@ jobs:
       - run: Add-Content $env:GITHUB_PATH "$env:GITHUB_WORKSPACE\build\ffmpeg\bin" # only to make the test video
       - run: npm ci
         working-directory: gui
-      - run: npm run dist
+      - name: Build installer
         working-directory: gui
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          for ($i = 1; $i -le 3; $i++) {
+            npm run dist
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($i -lt 3) {
+              Write-Host "::warning::npm run dist failed (attempt $i/3), retrying in 30s"
+              Remove-Item -Recurse -Force dist -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds 30
+            }
+          }
+          exit 1
       - run: Add-Content $env:GITHUB_PATH "$env:GITHUB_WORKSPACE\build\cli\video-agent"
       - run: npm run test:dist
         working-directory: gui
@@ -149,3 +168,4 @@ jobs:
         with:
           name: installer
           path: gui/dist/VideoAgent-Setup-*.exe
+          retention-days: 7
