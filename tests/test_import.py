@@ -28,8 +28,19 @@ def config(provider, url):
 
 
 def test_the_model_list_costs_no_tokens_and_effort_is_sent_only_when_chosen(fake_model, no_proxy):
-  reply = {'stop_reason': 'end_turn', 'content': [{'type': 'text', 'text': '好'}]}
-  server = fake_model([reply, reply], models=['claude-b', 'claude-a'])
+  def streamed_reply():
+    return {
+      '_stream': [
+        {'type': 'message_start', 'message': {'usage': {}}},
+        {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}},
+        {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': '好'}},
+        {'type': 'content_block_stop', 'index': 0},
+        {'type': 'message_delta', 'delta': {'stop_reason': 'end_turn'}, 'usage': {'output_tokens': 1}},
+        {'type': 'message_stop'},
+      ]
+    }
+
+  server = fake_model([streamed_reply(), streamed_reply()], models=['claude-b', 'claude-a'])
   assert list_models(config('anthropic', server.url), 'secret') == ['claude-a', 'claude-b']
   assert server.requests[0]['path'] == '/v1/models?limit=1000'
   assert server.requests[0]['headers']['x-api-key'] == 'secret'
@@ -42,7 +53,13 @@ def test_the_model_list_costs_no_tokens_and_effort_is_sent_only_when_chosen(fake
   assert server.requests[-1]['body']['thinking'] == {'type': 'enabled', 'budget_tokens': 8000}
   assert server.requests[-1]['body']['max_tokens'] == 24000
 
-  openai = fake_model([{'choices': [{'message': {'role': 'assistant', 'content': '好'}}]}], models=['m-2', 'm-1'])
+  whole = {
+    '_stream': [
+      {'choices': [{'index': 0, 'delta': {'content': '好'}, 'finish_reason': None}]},
+      {'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}]},
+    ]
+  }
+  openai = fake_model([whole], models=['m-2', 'm-1'])
   assert list_models(config('openai', openai.url), '') == ['m-1', 'm-2']
   assert openai.requests[0]['path'] == '/v1/models'
   compatible = model_api.PROVIDERS['openai']

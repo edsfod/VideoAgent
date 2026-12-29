@@ -6,6 +6,7 @@ provider is a class here and its defaults in settings.PROVIDERS.
 
 import base64
 import json
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -18,6 +19,18 @@ from . import quota
 
 class SummaryError(RuntimeError):
   pass
+
+
+class _Interrupted(Exception):
+  """A streamed request failed after the server accepted it; nothing read is kept and the same request is sent again."""
+
+
+class _StreamRefused(Exception):
+  """The server refused to stream the reply; the request is sent whole instead."""
+
+
+class _OptionsRefused(Exception):
+  """The server does not take stream_options; the stream is asked for without usage."""
 
 
 # How hard the model thinks, chosen per summary. OpenAI-compatible APIs take it as `reasoning_effort`; Anthropic's as
@@ -75,19 +88,47 @@ def _post(http, url, headers, body):
     raise SummaryError(f'{url}: response was not valid JSON') from error
 
 
-def _stream(http, url, headers, body):
-  """A streamed chat completion put back together in the shape of a whole one. A reply that takes minutes then arrives
-  as it is written; asked for whole, the connection can drop before it is done."""
-  body = body | {'stream': True, 'stream_options': {'include_usage': True}}
+STREAM_TRIES = 3
+
+
+def _stream_request(url, send):
+  """A streamed request, sent again from the start when the stream drops or ends before the reply does. A reply is
+  kept only once its stream finished, so starting over loses nothing."""
+  for attempt in range(STREAM_TRIES):
+    try:
+      return send()
+    except _Interrupted as error:
+      if attempt == STREAM_TRIES - 1:
+        raise SummaryError(f'{url}: {error}') from error
+      if attempt:
+        time.sleep(3 * attempt)
+
+
+def _events(reply):
+  """The JSON payloads of a server-sent event stream."""
+  for line in reply.iter_lines():
+    if not line.startswith(b'data:'):
+      continue  # blank lines, event names and keep-alive comments
+    data = line[5:].strip()
+    if data and data != b'[DONE]':
+      yield json.loads(data)
+
+
+def _openai_stream(http, url, headers, body):
+  """A streamed chat completion put back together in the shape of a whole one."""
   content, reasoning, calls, finish, usage = [], [], {}, None, None
   try:
     with _request(http, url, headers=headers, json=body, stream=True) as reply:
       if reply.status_code >= 400:
-        raise SummaryError(f'{url}: HTTP {reply.status_code}: {reply.text[:500]}')
-      for line in reply.iter_lines():
-        if not line.startswith(b'data:') or line[5:].strip() == b'[DONE]':
-          continue  # blank lines and keep-alive comments
-        chunk = json.loads(line[5:])
+        said = reply.text[:500]
+        if reply.status_code in (400, 422) and 'stream_options' in said:
+          raise _OptionsRefused
+        if reply.status_code in (400, 405, 422) and 'stream' in said.lower():
+          raise _StreamRefused
+        raise SummaryError(f'{url}: HTTP {reply.status_code}: {said}')
+      for chunk in _events(reply):
+        if not isinstance(chunk, dict):
+          raise TypeError
         if chunk.get('error'):
           raise SummaryError(f'{url}: {str(chunk["error"])[:500]}')
         usage = chunk.get('usage') or usage
@@ -105,17 +146,88 @@ def _stream(http, url, headers, body):
             call['function']['arguments'] += function.get('arguments') or ''
           finish = choice.get('finish_reason') or finish
   except requests.RequestException as error:
-    raise SummaryError(f'{url}: request failed ({type(error).__name__})') from error
-  except (ValueError, AttributeError) as error:
-    raise SummaryError(f'{url}: response was not a stream of JSON chunks') from error
+    raise _Interrupted(f'request failed ({type(error).__name__})') from error
+  except (ValueError, AttributeError, TypeError) as error:
+    raise _Interrupted('response was not a stream of JSON chunks') from error
   if finish is None:
-    raise SummaryError(f'{url}: the stream ended before the reply did')
+    raise _Interrupted('the stream ended before the reply did')
   message = {
     'content': ''.join(content),
     'reasoning_content': ''.join(reasoning),
     'tool_calls': [calls[index] for index in sorted(calls)],
   }
   return {'choices': [{'message': message, 'finish_reason': finish}], 'usage': usage}
+
+
+def _stream(http, url, headers, body):
+  """A streamed chat completion put back together in the shape of a whole one. A reply that takes minutes then arrives
+  as it is written; asked for whole, the connection can drop before it is done. A server that refuses streaming gets
+  the request whole instead."""
+  streamed = body | {'stream': True}
+  try:
+    try:
+      return _stream_request(
+        url, lambda: _openai_stream(http, url, headers, streamed | {'stream_options': {'include_usage': True}})
+      )
+    except _OptionsRefused:
+      return _stream_request(url, lambda: _openai_stream(http, url, headers, streamed))
+  except _StreamRefused:
+    return _post(http, url, headers, body)
+
+
+def _anthropic_stream(http, url, headers, body):
+  """A streamed Anthropic Messages reply put back together in the shape of a whole one: its content blocks from
+  `content_block_start` and the deltas, its stop reason and usage from `message_start` and `message_delta`."""
+  blocks, partial, usage, stop = {}, {}, {}, None
+  try:
+    with _request(http, url, headers=headers, json=body | {'stream': True}, stream=True) as reply:
+      if reply.status_code >= 400:
+        said = reply.text[:500]
+        if reply.status_code in (400, 405, 422) and 'stream' in said.lower():
+          raise _StreamRefused
+        raise SummaryError(f'{url}: HTTP {reply.status_code}: {said}')
+      for event in _events(reply):
+        if not isinstance(event, dict):
+          raise TypeError
+        kind = event.get('type')
+        if kind == 'message_start':
+          message = event.get('message') or {}
+          usage.update(message.get('usage') or {})
+          stop = message.get('stop_reason') or stop
+        elif kind == 'content_block_start':
+          blocks[event['index']] = dict(event.get('content_block') or {})
+        elif kind == 'content_block_delta':
+          block = blocks.setdefault(event['index'], {})
+          delta = event.get('delta') or {}
+          if delta.get('type') == 'text_delta':
+            block['text'] = (block.get('text') or '') + (delta.get('text') or '')
+          elif delta.get('type') == 'thinking_delta':
+            block['thinking'] = (block.get('thinking') or '') + (delta.get('thinking') or '')
+          elif delta.get('type') == 'signature_delta':
+            block['signature'] = (block.get('signature') or '') + (delta.get('signature') or '')
+          elif delta.get('type') == 'input_json_delta':
+            partial[event['index']] = partial.get(event['index'], '') + (delta.get('partial_json') or '')
+        elif kind == 'message_delta':
+          stop = (event.get('delta') or {}).get('stop_reason') or stop
+          usage.update(event.get('usage') or {})
+        elif kind == 'error':
+          raise SummaryError(f'{url}: {str(event.get("error") or event)[:500]}')
+  except requests.RequestException as error:
+    raise _Interrupted(f'request failed ({type(error).__name__})') from error
+  except (ValueError, AttributeError, KeyError, TypeError) as error:
+    raise _Interrupted('response was not a stream of JSON chunks') from error
+  if stop is None:
+    raise _Interrupted('the stream ended before the reply did')
+  content = []
+  for index in sorted(blocks):
+    block = blocks[index]
+    if block.get('type') == 'tool_use':
+      try:
+        block['input'] = json.loads(partial.get(index) or '{}')
+      except ValueError as error:
+        raise _Interrupted('response was not a stream of JSON chunks') from error
+    content.append(block)
+  return {'content': content, 'stop_reason': stop, 'usage': usage}
 
 
 def _encode(path):
@@ -223,7 +335,10 @@ class Anthropic(Provider):
       body['tools'] = [
         {'name': tool['name'], 'description': tool['description'], 'input_schema': tool['schema']} for tool in tools
       ]
-    answer = _post(http, url, headers, body)
+    try:
+      answer = _stream_request(url, lambda: _anthropic_stream(http, url, headers, body))
+    except _StreamRefused:
+      answer = _post(http, url, headers, body)
     blocks = answer.get('content') or []
     used = answer.get('usage') or {}
     calls = [(b['id'], b.get('name'), b.get('input') or {}) for b in blocks if b.get('type') == 'tool_use']
@@ -244,7 +359,6 @@ class Anthropic(Provider):
 class OpenAICompatible(Provider):
   name = 'openai'
   max_output: int | None = None  # max_tokens is not sent: the server's own limit applies
-  streamed = False
 
   def models_request(self, config, key):
     return f'{config["base_url"]}/models', {'Authorization': f'Bearer {key}'} if key else {}
@@ -287,7 +401,7 @@ class OpenAICompatible(Provider):
         }
         for tool in tools
       ]
-    answer = (_stream if self.streamed else _post)(http, url, headers, body)
+    answer = _stream(http, url, headers, body)
     try:
       choice = answer['choices'][0]
       message = choice['message']
@@ -331,7 +445,6 @@ class DeepSeek(OpenAICompatible):
   name = 'deepseek'
   needs_key = True
   max_output = 393216  # the model's maximum; unset, a thinking reply stops at 64K tokens, thinking included
-  streamed = True
 
 
 PROVIDERS = {provider.name: provider for provider in (Anthropic(), OpenAICompatible(), DeepSeek())}
