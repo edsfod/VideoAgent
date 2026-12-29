@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from test_staged import OneChannel
 
-from video_agent import cli, staged, staged_chat, versions
+from video_agent import cli, files, staged, staged_chat, versions
 from video_agent.evidence import SUMMARY_NAME
 from video_agent.processor import process_video
 
@@ -37,6 +37,29 @@ def reply(prompt):
 def import_reply(monkeypatch, video, workspace, text, *more):
   monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(text.encode('utf-8'))))
   return cli.main(['summarize', str(video), '-o', str(workspace), '--import', '-', '--chat', *more])
+
+
+def test_many_units_share_a_fix_without_a_long_reply_path(processed):
+  channel = staged_chat.Channel()
+  run = staged.Run(*processed, one=True, channel=channel)
+  key = 'W-' + '+'.join(f'U{i:06}' for i in range(24)) + '-fix1'
+  with pytest.raises(staged_chat.Waiting):
+    run.turn(key, '修改')
+  assert staged_chat.answer(run.dir, '回答') == key
+  (reply,) = (run.dir / 'chat').glob('*.md')
+  assert len(files.temporary_beside(reply).name) < 64
+  assert run.turn(key, '修改')['response'] == '回答\n'
+  assert staged_chat.history(run.dir)[0]['key'] == key
+  run.reject_fix(key)
+  with pytest.raises(staged_chat.Waiting):
+    run.turn(key, '修改')
+
+
+def test_a_batch_reply_saved_under_its_old_name_still_works(tmp_path):
+  key = 'W-U000000+U000004-fix1'
+  files.write_text(tmp_path / 'chat' / f'{key}.md', '回答')
+  log = tmp_path / 'log' / f'{key}.log'
+  assert staged_chat.Channel().turn('修改', tmp_path, log)['response'] == '回答\n'
 
 
 def test_a_chat_ai_writes_in_one_conversation_and_is_answered_with_what_the_checks_found(

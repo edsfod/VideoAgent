@@ -6,7 +6,9 @@ reply has been brought is answered from it; one without stops the run with Waiti
 Paths in a message are the program's own (the pictures in the video's folder); `for_chat` gives a message as a chat AI
 gets it, the pictures by the names of the files that go with it."""
 
+import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -43,6 +45,15 @@ class Waiting(Exception):
     self.key, self.prompt = key, prompt
 
 
+def reply_path(folder, key):
+  """A batch fix lists every unit in its key. Keep that key in history, but leave room for the temporary file
+  on Windows. Look up old replies by directory entry so we never have to probe an overlong path."""
+  name = f'{key}.md'
+  if '+' in key and not (folder.is_dir() and name in os.listdir(folder)):
+    name = f'batch-{hashlib.sha256(key.encode()).hexdigest()[:32]}.md'
+  return folder / name
+
+
 class Channel:
   """The chat channel; `name` is who writes, kept as the source of the summary (网页 AI, DeepSeek 网页)."""
 
@@ -60,7 +71,7 @@ class Channel:
   def turn(self, prompt, workspace, log, *, conversation=None, model=None):
     folder = Path(log).parent.parent / 'chat'
     key = Path(log).stem
-    reply = folder / f'{key}.md'
+    reply = reply_path(folder, key)
     if not reply.is_file():
       folder.mkdir(parents=True, exist_ok=True)
       files.write_text(folder / 'waiting.json', json.dumps({'key': key, 'prompt': prompt}, ensure_ascii=False) + '\n')
@@ -90,7 +101,7 @@ def answer(run_dir, text):
   if not pending:
     raise ValueError('nothing is waiting for a reply')
   folder = Path(run_dir) / 'chat'
-  files.write_text(folder / f'{pending["key"]}.md', text)
+  files.write_text(reply_path(folder, pending['key']), text)
   history = folder / 'history.jsonl'
   with open(history, 'a', encoding='utf-8', newline='\n') as out:
     out.write(

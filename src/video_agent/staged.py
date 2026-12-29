@@ -16,7 +16,7 @@ from datetime import datetime
 from importlib import resources
 from pathlib import Path
 
-from . import evidence, files, importer, media, processor, quota, staged_agy, summary_data
+from . import evidence, files, importer, media, processor, quota, staged_agy, staged_chat, summary_data
 from . import staged_prompts as prompts
 from .summary_data import blocks, clock, seconds
 
@@ -1042,7 +1042,7 @@ class Run:
   def reject_fix(self, key):
     # A manual chat replays a saved reply until it is removed. Keep its history, not a failed answer as input.
     for suffix in ('', '-again', '-format'):
-      (self.dir / 'chat' / f'{key}{suffix}.md').unlink(missing_ok=True)
+      staged_chat.reply_path(self.dir / 'chat', key + suffix).unlink(missing_ok=True)
 
   def take_fix(self, folder, key, reply, problems, pictures):
     """Only a merged reply counts as a completed fix."""

@@ -75,6 +75,7 @@ Electron。不含处理媒体或写总结的逻辑，只运行命令行。见 [a
 | `A6` | 版本号在各处一致，只用 `scripts/bump_version.py` 改 | 安装包、wheel 和 README 的版本对不上 | `test_versions_match`、`test_bump_version_changes_every_file_or_none` |
 | `A7` | 视频文件夹和文件的名字（含 `总结.md` 等中文名）被桌面程序和总结里的链接读取；桌面程序写的名字与命令行的常量（`evidence.SUMMARY_NAME`、`cli.DOWNLOADS`）一致；改名必须带迁移 | 桌面程序找不到文件；已有工作区里的总结和链接失效 | `tests/test_names.py`（名字一致）；迁移无自动检查 |
 | `A8` | 命令行不依赖任何模型服务商的库，也不依赖界面库；模型 API 只在 `model_api.py` 里用 `requests` 走 HTTP | 装命令行要连带装服务商的库；换服务商要改 `model_api.py` 以外的代码 | `pyproject.toml` 的 `dependencies` 只有 `requests`、`imageio-ffmpeg`、`yt-dlp` |
+| `A9` | 程序生成的路径部分要有长度上限，不能随标题长度或批次大小无限增长；完整信息存进文件内容 | Windows 上即使目录存在，写临时文件也可能报「找不到文件或目录」 | 网页 AI 批量回答：`test_many_units_share_a_fix_without_a_long_reply_path`；其他路径靠审查 |
 
 **数据安全约束**（违反会丢失或弄坏用户的数据，或让用户装上不可信的程序）：
 
@@ -88,6 +89,8 @@ Electron。不含处理媒体或写总结的逻辑，只运行命令行。见 [a
 | `C6` | 安装包里的 FFmpeg 是 LGPL 构建，不开 `--enable-gpl` | 分发 GPL 程序却不附源码 | `packaging/ffmpeg/build.sh`（`ffmpeg -L` 不是 LGPL 时失败）；`fetch.sh --verify` |
 
 ## 横切关注点
+
+- **路径长度**：内部文件用短编号或固定长度的摘要定位，用户能看到的文件名截短后要能区分重名。检查完整路径时算上工作区、各级目录、临时文件和备份的后缀，不依赖用户开启 Windows 长路径支持。改命名规则时用深目录和大批次测试写入、读回和清理，并按 A7 兼容旧文件。
 
 - **数据位置**：视频的文件夹和合集都在工作区里；命令行的设置在 `%APPDATA%\video-agent\`，桌面程序的在 `%APPDATA%\Video Agent\`。各文件用途见 [docs/design.md](docs/design.md)。
 - **外部工具**：yt-dlp、FFmpeg、AutoSlides Extractor 作为程序运行，不复制代码；`PATH` 上的优先，再找自带的。
