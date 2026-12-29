@@ -69,6 +69,14 @@ def jobs(root, base):
   return next(line for line in result.stdout.splitlines() if line.startswith('jobs: '))
 
 
+def installer_tests(root, base):
+  head = git(root, 'rev-parse', 'HEAD').strip()
+  result = subprocess.run(
+    [sys.executable, str(SCRIPT), base, head], cwd=root, capture_output=True, text=True, encoding='utf-8', check=True
+  )
+  return next(line for line in result.stdout.splitlines() if line.startswith('installer tests: '))
+
+
 def changed_jobs_module():
   spec = importlib.util.spec_from_file_location('changed_jobs_under_test', SCRIPT)
   module = importlib.util.module_from_spec(spec)
@@ -255,3 +263,26 @@ def test_main_push_runs_all_jobs_when_no_main_run_is_available(tmp_path, monkeyp
   monkeypatch.chdir(tmp_path)
   module.main([])
   assert 'jobs: cli=true gui_unit=true gui_window=true installer=true' in capsys.readouterr().out
+
+
+def test_installer_job_runs_only_the_installer_tests_its_change_needs(tmp_path):
+  base = make_repo(tmp_path)
+  commit(tmp_path, {'gui/test/installer-path.test.js': '// path test\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=false installer=true'
+  assert installer_tests(tmp_path, base) == 'installer tests: path=true dist=false update=false'
+  base = git(tmp_path, 'rev-parse', 'HEAD').strip()
+  commit(tmp_path, {'gui/test/update-install.test.js': '// update test\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=false installer=true'
+  assert installer_tests(tmp_path, base) == 'installer tests: path=false dist=false update=true'
+  base = git(tmp_path, 'rev-parse', 'HEAD').strip()
+  commit(tmp_path, {'gui/installer/installer.nsh': '; nsh\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=false installer=true'
+  assert installer_tests(tmp_path, base) == 'installer tests: path=true dist=false update=true'
+  base = git(tmp_path, 'rev-parse', 'HEAD').strip()
+  commit(tmp_path, {'gui/src/updater.js': '// updater\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=true gui_window=true installer=true'
+  assert installer_tests(tmp_path, base) == 'installer tests: path=false dist=true update=true'
+  base = git(tmp_path, 'rev-parse', 'HEAD').strip()
+  commit(tmp_path, {'packaging/notices.py': '# notices\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=false installer=true'
+  assert installer_tests(tmp_path, base) == 'installer tests: path=false dist=true update=true'

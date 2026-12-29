@@ -38,6 +38,9 @@ jobs:
       gui_unit: ${{ steps.pick.outputs.gui_unit }}
       gui_window: ${{ steps.pick.outputs.gui_window }}
       installer: ${{ steps.pick.outputs.installer }}
+      installer_path: ${{ steps.pick.outputs.installer_path }}
+      installer_dist: ${{ steps.pick.outputs.installer_dist }}
+      installer_update: ${{ steps.pick.outputs.installer_update }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -171,17 +174,21 @@ jobs:
       - run: Add-Content $env:GITHUB_PATH "$env:GITHUB_WORKSPACE\build\cli\video-agent"
       - run: npm run test:dist
         working-directory: gui
+        if: needs.changes.outputs.installer_dist == 'true'
       - name: PATH choice in silent installs
+        if: needs.changes.outputs.installer_path == 'true'
         run: |
           $env:VA_E2E_SETUP = (Get-ChildItem gui\dist\VideoAgent-Setup-*.exe | Select-Object -First 1).FullName
           node --test gui/test/installer-path.test.js
       - name: Install the build silently
+        if: needs.changes.outputs.installer_update == 'true'
         run: |
           $setup = Get-ChildItem gui\dist\VideoAgent-Setup-*.exe | Select-Object -First 1
           $process = Start-Process $setup.FullName -ArgumentList '/S', "/D=$env:RUNNER_TEMP\va-inst" -PassThru -Wait
           if ($process.ExitCode) { exit $process.ExitCode }
       - run: node --test test/update-install.test.js
         working-directory: gui
+        if: needs.changes.outputs.installer_update == 'true'
         timeout-minutes: 8 # normally under a minute; a hang fails here instead of at GitHub's 6-hour limit
         env:
           VA_E2E_INSTALLED: ${{ runner.temp }}\va-inst\Video Agent.exe
