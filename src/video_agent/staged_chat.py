@@ -49,7 +49,8 @@ def reply_path(folder, key):
   """A batch fix lists every unit in its key. Keep that key in history, but leave room for the temporary file
   on Windows. Look up old replies by directory entry so we never have to probe an overlong path."""
   name = f'{key}.md'
-  if '+' in key and not (folder.is_dir() and name in os.listdir(folder)):
+  legacy = folder.is_dir() and name in os.listdir(folder)
+  if (('+' in key) or len(str(folder / name)) > 240) and not legacy:
     name = f'batch-{hashlib.sha256(key.encode()).hexdigest()[:32]}.md'
   return folder / name
 

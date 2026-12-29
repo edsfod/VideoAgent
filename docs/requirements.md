@@ -154,6 +154,7 @@
   - `test_a_whole_run_writes_short_neighbours_in_one_conversation_and_saves_the_tokens` 通过；
   - `test_one_conversation_writes_the_whole_summary_and_is_checked_like_the_staged_run` 通过；
   - `test_review_after_unit_fixes_replaces_only_the_final_list` 通过；
+  - `test_a_long_batch_fix_keeps_its_log_path_under_windows_limits` 和 `test_many_units_share_a_fix_without_a_long_reply_path` 通过；
   - `test_api_review_uses_the_original_conversation_and_resumes_after_review` 和 `test_staged_reviews_unit_doubts_in_m3_without_an_extra_turn` 通过；
   - `test_the_length_suggests_a_way_and_the_command_only_says_so` 通过；
   - `test_none_of_the_command_lines_is_left_a_shell_or_a_way_to_write` 通过；
@@ -224,6 +225,21 @@
   - `test_the_points_outline_lists_each_mainline_in_time_with_sides_where_they_hang` 通过；
   - `test_the_markdown_has_both_outlines_as_lists_of_links_and_every_unit_folded` 通过；
   - 程序检查：每个单元恰好有一个归属，每个条目都挂在单元树上；提纲由程序从数据生成，所以这两条成立时每个提纲都完备（[ADR-0014](adr/0014-structured-summary-data.md)）。
+
+### SUM-08 错放单元的条目随修改搬移
+
+条目的时间不属于当前单元、内容实际属于同一对话里的另一个单元时，它在修改轮里从原单元移到目标单元，不靠直接删除处理。
+
+- **服务于**：G1
+- **规格**：
+  - 检查报出条目时间不在本单元时，写明这个时间所在的单元。
+  - 目标单元和来源单元在同一个对话里时，本轮把目标单元的当前「## 正文」作为可接收单元给模型；允许回答里写目标单元的条目，来源单元的删除和目标单元的写入在同一次修改里合并，先写目标单元再删来源。
+  - 目标单元被改动后，留在后续修改轮里重新检查，仍受每单元两轮修改的限制。
+  - 目标单元不在同一个对话、本轮不能修改时，删除越界条目不合并：在原对话里要求保留该条目并在「## 不改」里说明；仍交回删除则报错，不发布成稿。
+  - 时间落在「略过」单元或视频范围外时没有可接收单元，由模型决定删除或说明。
+- **验收**：
+  - `test_an_out_of_range_item_moves_to_its_target_unit_in_the_same_fix_turn` 通过；
+  - `test_deleting_an_out_of_range_item_whose_target_cannot_be_edited_is_refused` 通过。
 
 ## 管理（`MGT`）
 

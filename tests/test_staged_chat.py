@@ -42,7 +42,7 @@ def import_reply(monkeypatch, video, workspace, text, *more):
 def test_many_units_share_a_fix_without_a_long_reply_path(processed):
   channel = staged_chat.Channel()
   run = staged.Run(*processed, one=True, channel=channel)
-  key = 'W-' + '+'.join(f'U{i:06}' for i in range(24)) + '-fix1'
+  key = 'W-' + '+'.join(f'U{i:06}' for i in range(49)) + '-fix1'
   with pytest.raises(staged_chat.Waiting):
     run.turn(key, '修改')
   assert staged_chat.answer(run.dir, '回答') == key
@@ -53,6 +53,12 @@ def test_many_units_share_a_fix_without_a_long_reply_path(processed):
   run.reject_fix(key)
   with pytest.raises(staged_chat.Waiting):
     run.turn(key, '修改')
+
+
+def test_a_long_key_without_plus_also_gets_a_short_reply_path(tmp_path):
+  key = 'M-' + 'x' * 300
+  path = staged_chat.reply_path(tmp_path / 'chat', key)
+  assert len(str(path)) <= 240 and path.name.startswith('batch-') and path.suffix == '.md'
 
 
 def test_a_batch_reply_saved_under_its_old_name_still_works(tmp_path):
@@ -121,7 +127,14 @@ def test_a_chat_ai_writes_in_one_conversation_and_is_answered_with_what_the_chec
   assert message_number() is None
 
 
-@pytest.mark.parametrize('reviewed', ['无', '- `00:00:05` 仍听不清是允许还是禁止，影响图表结论。'])
+@pytest.mark.parametrize(
+  'reviewed',
+  [
+    '无',
+    '- `00:00:05` 仍听不清是允许还是禁止，影响图表结论。',
+    '- `00:00:05`–`00:00:06` 仍听不清是允许还是禁止，影响图表结论。',
+  ],
+)
 def test_review_after_unit_fixes_replaces_only_the_final_list(processed, monkeypatch, capsys, reviewed):
   video, workspace = processed
   pack = ['pack', str(video), '-o', str(workspace)]

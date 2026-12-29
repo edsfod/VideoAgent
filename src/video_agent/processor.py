@@ -23,6 +23,7 @@ class Prepared:
 
   slides: Path  # a folder of slide images, as --slides takes
   whole_screen: bool  # the video is the screen alone and the slides are what it showed
+  confirmed_empty: bool = False  # the producer explicitly recorded that no page should be kept
 
   @property
   def direct(self):
@@ -469,7 +470,9 @@ def _process_locked(
   ready = slides_folder or (prepared and prepared.slides)
   if ready:
     try:
-      slide_result = slide_extractor.import_folder(ready, asset / 'slides')
+      slide_result = slide_extractor.import_folder(
+        ready, asset / 'slides', allow_empty=bool(prepared and prepared.confirmed_empty)
+      )
       status(f'{video.name}: {len(slide_result["slides"])} slides from {Path(ready).name}')
     except slide_extractor.SlideExtractorError as error:
       slide_error = str(error)

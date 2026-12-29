@@ -5,6 +5,7 @@ from video_agent import staged
 
 def test_valid_fix_accepts_a_reply_that_answers_with_a_section():
   assert staged.valid_fix('## 正文\n\n- **S0** 已有内容\n') is True
+  assert staged.valid_fix('## 正文\n\n- **S1** 删除\n') is True
   assert staged.valid_fix('## 边界\n- 起点应挪到 `00:01:10`\n') is True
   assert staged.valid_fix('## 正文\n无\n## 画面\n无\n') is False
   assert staged.valid_fix('## 正文\n\n只有一段说不清的话\n') is False

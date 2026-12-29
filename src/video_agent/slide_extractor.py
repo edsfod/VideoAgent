@@ -44,13 +44,13 @@ def find_extractor(explicit=None):
 IMAGES = ('*.png', '*.jpg', '*.jpeg')
 
 
-def import_folder(folder, target):
+def import_folder(folder, target, *, allow_empty=False):
   """Copies a folder of slide images into `target` as slide-001.png and so on (AutoSlides' names, with the course
   and lecture in each, would pass Windows' path limit inside a video's folder), keeping AutoSlides' timeline.json
   times when there is one, and returns the result as extract() does. Slides without a timeline have no time."""
   folder = Path(folder).expanduser().resolve()
   images = sorted(path for pattern in IMAGES for path in folder.glob(pattern))
-  if not images:
+  if not images and not allow_empty:
     raise SlideExtractorError(f'{folder} holds no slide images (PNG or JPEG)')
   found = _timeline(folder) or [{'time_s': None, 'path': path} for path in images]
   target = Path(target)

@@ -77,6 +77,29 @@ def test_a_fix_replaces_what_it_names_and_keeps_sub_lines_it_leaves_out():
   assert staged.section(text, '归属意见') == '- 应属于 L2：它讲的是另一个话题'
 
 
+def test_a_fix_deletes_only_the_items_it_marks_deleted():
+  patch = """## 正文
+
+- **S1** 删除
+
+## 不改
+
+无
+"""
+  assert staged.valid_fix(patch)
+  text, changed = staged.merge(DRAFT, patch)
+  assert changed == 1
+  assert list(staged.blocks(staged.section(text, '正文'))) == ['S0']
+  draft = (
+    '## 正文\n\n- **S0** `事实` `00:00:03` 头。\n- **S1** 展开 S0 `事实` `00:00:02` 父。\n'
+    '- **S2** 展开 S1 `事实` `00:00:01` 子。\n'
+  )
+  text, changed = staged.merge(draft, '## 正文\n\n- **S1** 删除\n')
+  assert changed == 1
+  assert list(staged.blocks(staged.section(text, '正文'))) == ['S0', 'S2']
+  assert 'S2 的父节点 S1 不存在' in summary_data.read_items(staged.section(text, '正文'))[1]
+
+
 def test_formulas_read_off_pictures_are_marked_once_and_commands_are_not():
   text = (
     '## 正文\n\n- **S1** `事实` `00:00:01` 公式 `=1+MOD(INT(NOW()*86400/A$40), 3)` 和命令 '
@@ -544,6 +567,32 @@ def test_units_of_one_conversation_are_fixed_in_one_turn_and_each_takes_its_part
   assert set(run.record['fixes']) == {'W-U000000-fix1', 'W-U000004-fix1'}
 
 
+def test_a_long_batch_fix_keeps_its_log_path_under_windows_limits(processed):
+  seen = []
+
+  class Watch(Channel):
+    def turn(self, prompt, workspace, log, *, conversation=None, model=None):
+      seen.append(log)
+      return {
+        'conversation': conversation or 'c1',
+        'response': '## 不改\n无\n',
+        'calls': 1,
+        'failed': 0,
+        'tools': 0,
+        'tool_names': {},
+        'denied': [],
+        'usage': {'input': 1, 'cache_read': 0, 'output': 1, 'thinking': 0},
+        'seconds': 0.1,
+      }
+
+  run = staged.Run(*processed, channel=Watch(), status=lambda message: None)
+  key = 'W-' + '+'.join(f'U{i:06}' for i in range(49)) + '-fix1'
+  run.turn(key, '修改')
+  assert len(seen) == 1 and len(str(seen[0])) <= 240
+  assert seen[0].name.startswith('turn-') and seen[0].suffix == '.log'
+  assert key in run.record['turns']
+
+
 class OneChannel(Channel):
   """A scripted agy that writes the whole summary in one reply, the pictures put where their time is."""
 
@@ -835,6 +884,172 @@ def test_partial_fix_keeps_only_merged_units(processed, monkeypatch):
     run.fix_run(units)
   assert list(run.record['fixes']) == ['W-U000000-fix1']
   assert not (run.dir / 'units/U000004/fix-1.md').exists()
+
+
+def test_a_missing_unit_in_a_multi_unit_fix_is_asked_once_more(processed, monkeypatch):
+  run = staged.Run(*processed, channel=Channel())
+  units = [{'id': f'U00000{s}', 'title': '测试', 'kind': '话题', 'start': s, 'end': s + 4} for s in (0, 4)]
+  for unit in units:
+    staged.write(run.dir / 'units' / unit['id'] / 'body.md', DRAFT)
+    run.record['turns'][f'W-{unit["id"]}'] = {'conversation': 'shared'}
+  sent = []
+
+  def reply(key, *args):
+    sent.append(key)
+    if key.endswith('-format'):
+      return {'response': '===== U000004 =====\n## 正文\n- **S1** 删除\n\n## 不改\n无'}
+    return {'response': '===== U000000 =====\n## 不改\n检查有误'}
+
+  monkeypatch.setattr(run, 'check', lambda unit, folder, n, last: (['问题'] if n == 1 else [], ''))
+  monkeypatch.setattr(run, 'turn', reply)
+  run.fix_run(units)
+  assert len(sent) == 2 and sent[1].endswith('-format')
+  assert sorted(run.record['fixes']) == ['W-U000000-fix1', 'W-U000004-fix1']
+  assert list(staged.blocks(staged.section(staged.read(run.dir / 'units/U000004/body.md'), '正文'))) == ['S0']
+
+
+def test_an_out_of_range_item_moves_to_its_target_unit_in_the_same_fix_turn(processed, monkeypatch):
+  sent = []
+
+  class Scripted(Channel):
+    def turn(self, prompt, workspace, log, *, conversation=None, model=None):
+      sent.append(prompt)
+      reply = (
+        '===== U000000 =====\n## 正文\n- **S1** 删除\n\n'
+        '===== U000300 =====\n## 正文\n- **S1** 展开 S0 `事实` `00:03:00` 错放的内容。\n\n## 不改\n无\n'
+      )
+      return {
+        'conversation': conversation or 'shared',
+        'response': reply,
+        'calls': 1,
+        'failed': 0,
+        'tools': 0,
+        'tool_names': {},
+        'denied': [],
+        'usage': {'input': 1, 'cache_read': 0, 'output': 1, 'thinking': 0},
+        'seconds': 0.1,
+      }
+
+  run = staged.Run(*processed, channel=Scripted(), status=lambda message: None)
+  units = [
+    {'id': 'U000000', 'title': '甲', 'kind': '话题', 'start': 0, 'end': 100, 'skip': False},
+    {'id': 'U000300', 'title': '乙', 'kind': '话题', 'start': 180, 'end': 300, 'skip': False},
+  ]
+  bodies = {
+    'U000000': (
+      '## 正文\n- **S0** `事实` `00:00:10` 头甲。\n- **S1** 展开 S0 `事实` `00:03:00` 错放的内容。\n\n## 画面\n无\n'
+    ),
+    'U000300': '## 正文\n- **S0** `事实` `00:03:10` 头乙。\n\n## 画面\n无\n',
+  }
+  for unit in units:
+    folder = run.dir / 'units' / unit['id']
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'body.md').write_text(bodies[unit['id']], encoding='utf-8')
+    (folder / 'frames.md').write_text('（这个单元没有画面）\n', encoding='utf-8')
+    run.record['turns'][f'W-{unit["id"]}'] = {'conversation': 'shared'}
+  monkeypatch.setattr(run, 'units', lambda: units)
+  monkeypatch.setattr(
+    run,
+    'check',
+    lambda unit, folder, n, last: (
+      ['S1 的时间 00:03:00 不在本单元 00:00:00–00:01:40 里（这个时间在 U000300 里）']
+      if n == 1 and unit['id'] == 'U000000'
+      else [],
+      '',
+    ),
+  )
+  run.fix_run(units)
+  assert len(sent) == 1
+  assert '可接收移入条目的单元' in sent[0] and 'U000300' in sent[0] and '头乙。' in sent[0]
+  source = staged.blocks(staged.section(staged.read(run.dir / 'units/U000000/body.md'), '正文'))
+  target = staged.blocks(staged.section(staged.read(run.dir / 'units/U000300/body.md'), '正文'))
+  assert 'S1' not in source
+  assert target['S1'] == '- **S1** 展开 S0 `事实` `00:03:00` 错放的内容。'
+  assert set(run.record['fixes']) == {'W-U000000-fix1', 'W-U000300-fix1'}
+
+
+def test_deleting_an_out_of_range_item_whose_target_cannot_be_edited_is_refused(processed, monkeypatch):
+  sent = []
+
+  class Keeper(Channel):
+    def turn(self, prompt, workspace, log, *, conversation=None, model=None):
+      sent.append(prompt)
+      reply = (
+        '## 不改\n- S1 的时间在 U000300，本轮不能修改那个单元，保留原条目。\n'
+        if len(sent) > 1
+        else '## 正文\n- **S1** 删除\n\n## 不改\n无\n'
+      )
+      return {
+        'conversation': conversation or 'shared',
+        'response': reply,
+        'calls': 1,
+        'failed': 0,
+        'tools': 0,
+        'tool_names': {},
+        'denied': [],
+        'usage': {'input': 1, 'cache_read': 0, 'output': 1, 'thinking': 0},
+        'seconds': 0.1,
+      }
+
+  units = [
+    {'id': 'U000000', 'title': '甲', 'kind': '话题', 'start': 0, 'end': 100, 'skip': False},
+    {'id': 'U000300', 'title': '乙', 'kind': '话题', 'start': 180, 'end': 300, 'skip': False},
+  ]
+  body = '## 正文\n- **S0** `事实` `00:00:10` 头甲。\n- **S1** 展开 S0 `事实` `00:03:00` 错放的内容。\n\n## 画面\n无\n'
+  run = staged.Run(*processed, channel=Keeper(), status=lambda message: None)
+  folder = run.dir / 'units/U000000'
+  folder.mkdir(parents=True, exist_ok=True)
+  (folder / 'body.md').write_text(body, encoding='utf-8')
+  (folder / 'frames.md').write_text('（这个单元没有画面）\n', encoding='utf-8')
+  run.record['turns']['W-U000000'] = {'conversation': 'shared'}
+  monkeypatch.setattr(run, 'units', lambda: units)
+  monkeypatch.setattr(
+    run,
+    'check',
+    lambda unit, folder, n, last: (
+      ['S1 的时间 00:03:00 不在本单元 00:00:00–00:01:40 里（这个时间在 U000300 里）'] if n == 1 else [],
+      '',
+    ),
+  )
+  run.fix_run([units[0]])
+  assert len(sent) == 2 and '不能修改' in sent[1] and '保留' in sent[1]
+  assert 'S1' in staged.blocks(staged.section(staged.read(folder / 'body.md'), '正文'))
+  assert run.record['fixes']['W-U000000-fix1']['changed'] == 0
+
+  class Stubborn(Keeper):
+    def turn(self, prompt, workspace, log, *, conversation=None, model=None):
+      sent.append(prompt)
+      reply = '## 正文\n- **S1** 删除\n\n## 不改\n无\n'
+      return {
+        'conversation': conversation or 'shared',
+        'response': reply,
+        'calls': 1,
+        'failed': 0,
+        'tools': 0,
+        'tool_names': {},
+        'denied': [],
+        'usage': {'input': 1, 'cache_read': 0, 'output': 1, 'thinking': 0},
+        'seconds': 0.1,
+      }
+
+  other = staged.Run(*processed, channel=Stubborn(), restart=True, status=lambda message: None)
+  folder = other.dir / 'units/U000000'
+  folder.mkdir(parents=True, exist_ok=True)
+  (folder / 'body.md').write_text(body, encoding='utf-8')
+  (folder / 'frames.md').write_text('（这个单元没有画面）\n', encoding='utf-8')
+  other.record['turns']['W-U000000'] = {'conversation': 'shared'}
+  monkeypatch.setattr(other, 'units', lambda: units)
+  monkeypatch.setattr(
+    other,
+    'check',
+    lambda unit, folder, n, last: (
+      ['S1 的时间 00:03:00 不在本单元 00:00:00–00:01:40 里（这个时间在 U000300 里）'] if n == 1 else [],
+      '',
+    ),
+  )
+  with pytest.raises(staged.StagedError, match='U000000'):
+    other.fix_run([units[0]])
+  assert 'S1' in staged.blocks(staged.section(staged.read(folder / 'body.md'), '正文'))
 
 
 def test_pictures_default_to_time_windows_with_exceptions_and_unit_context():

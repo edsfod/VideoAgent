@@ -59,6 +59,7 @@ COMMAND = re.compile(
 CLOCK = r'(\d{1,2}:\d{2}:\d{2})'
 SPAN = re.compile(rf'`?{CLOCK}`?\s*[-–—~至]+\s*`?{CLOCK}`?\s*(.*)')
 LABEL = re.compile(r'^- (?:#\d+(?:\s*[–\-~]\s*#?\d+)?\s*[、,，]?\s*)+')
+DELETE = re.compile(r'^\s*-\s*\*\*S\d+\*\*\s*删除(?=$|[\s:：。.,，;；])')
 LOCK = threading.Lock()
 
 
@@ -204,14 +205,24 @@ def unit_problems(units, length):
   return problems
 
 
+def deletions(patch):
+  """The S keys a fix reply deletes."""
+  return {key for key, block in blocks(section(patch, '正文')).items() if DELETE.match(block.splitlines()[0])}
+
+
 def merge(text, patch):
   """A unit's draft with a fix reply merged in: (text, propositions changed). A proposition replaces the one of its
-  number; one given without its sub-lines replaces only the proposition line. A picture line replaces the numbers it
-  names, and an old line that covered more (#5–#6) keeps the rest (#6). A section the reply writes again replaces the
-  old one. A draft with no 正文 (a unit the one reply left out) is the reply itself."""
+  number; one given without its sub-lines replaces only the proposition line; one written 「删除」 is removed. A
+  picture line replaces the numbers it names, and an old line that covered more (#5–#6) keeps the rest (#6). A section
+  the reply writes again replaces the old one. A draft with no 正文 (a unit the one reply left out) is the reply
+  itself."""
   if section(text, '正文') is None:
     return patch.strip() + '\n', len(blocks(section(patch, '正文')))
   old, new = blocks(section(text, '正文')), blocks(section(patch, '正文'))
+  old_keys = set(old)
+  deleted = deletions(patch)
+  old = {key: block for key, block in old.items() if key not in deleted}
+  new = {key: block for key, block in new.items() if key not in deleted}
   for key, block in new.items():
     if key in old and '\n' not in block.strip() and '\n' in old[key]:
       new[key] = block.strip() + '\n' + old[key].split('\n', 1)[1]
@@ -240,7 +251,7 @@ def merge(text, patch):
         text = replace_section(text, name, replaced)
       elif name == '需确认' and items(replaced):
         text = f'{text.rstrip()}\n\n## 需确认\n{replaced}\n'
-  return text, len(new)
+  return text, len(new) + len(deleted & old_keys)
 
 
 def pointer(head):
@@ -463,10 +474,11 @@ class Run:
     quota.check()
     self.say(f'开始 {key}：{step_name(key)}' + ('（接着原对话）' if conversation else '') + '，等模型回答')
     model = self.record['fix_model'] if re.match(r'W-.*-(fix|dup)', key) else self.record['model']
+    log = self.dir / 'log' / f'{key}.log'
+    if getattr(self.channel, 'KIND', None) != staged_chat.KIND and len(str(log)) > 240:
+      log = self.dir / 'log' / f'turn-{hashlib.sha256(key.encode()).hexdigest()[:32]}.log'
     try:
-      found = self.channel.turn(
-        prompt, self.asset, self.dir / 'log' / f'{key}.log', conversation=conversation, model=model
-      )
+      found = self.channel.turn(prompt, self.asset, log, conversation=conversation, model=model)
     except staged_agy.ChannelError as error:
       if quota.exhausted(error):
         self.quota_error = f'额度已用完，停止新请求；额度恢复后再运行可继续。{error}'
@@ -759,7 +771,11 @@ class Run:
     body = section(found['response'], '需确认') if found else None
     lines = [line.strip() for line in (body or '').splitlines() if line.strip()]
     if body not in ('无', '无。', '- 无', '- 无。') and (
-      not lines or not all(re.fullmatch(r'[-*]\s+`?\d{1,2}:[0-5]\d:[0-5]\d`?\s+\S.*', line) for line in lines)
+      not lines
+      or not all(
+        re.fullmatch(r'[-*]\s+`*\d{1,2}:[0-5]\d:[0-5]\d`*(?:\s*[-–—~至]\s*`*\d{1,2}:[0-5]\d:[0-5]\d`*)?\s+\S.*', line)
+        for line in lines
+      )
     ):
       self.reject_fix(key)
       raise StagedError('复核回答应在「## 需确认」下写带时间的列表或「无」；再运行同一条命令接着复核')
@@ -926,10 +942,31 @@ class Run:
     if not text or not blocks(section(text, '正文')):
       return ['没有「## 正文」或没有条目']
     _, problems = self.unit_data(unit, text)
-    for match in re.finditer(rf'^- \*\*S(\d+)\*\*[^\n]*?`{CLOCK}`', section(text, '正文'), re.MULTILINE):
-      if not unit['start'] - MARGIN_S <= seconds(match[2]) <= unit['end'] + MARGIN_S:
-        problems.append(f'S{match[1]} 的时间 {match[2]} 不在本单元 {clock(unit["start"])}–{clock(unit["end"])} 里')
+    for key, second, target in self.out_of_range(unit, folder):
+      where = f'（这个时间在 {target["id"]} 里）' if target else ''
+      problems.append(f'{key} 的时间 {clock(second)} 不在本单元 {clock(unit["start"])}–{clock(unit["end"])} 里{where}')
     return problems
+
+  def out_of_range(self, unit, folder):
+    """[(S key, second, unit or None)] of the propositions whose time is outside this unit's margin."""
+    text = read(folder / 'body.md') or ''
+    units = self.units() or []
+    found = []
+    for match in re.finditer(rf'^- \*\*S(\d+)\*\*[^\n]*?`{CLOCK}`', section(text, '正文') or '', re.MULTILINE):
+      second = seconds(match[2])
+      if not unit['start'] - MARGIN_S <= second <= unit['end'] + MARGIN_S:
+        target = next((u for u in units if u['start'] <= second < u['end']), None)
+        found.append((f'S{match[1]}', second, target))
+    return found
+
+  def blocked_deletions(self, unit, folder, reply, editable):
+    """{S key: target unit id} of out-of-range deletions whose target unit cannot be edited in this turn."""
+    targets = {
+      key: target['id']
+      for key, _, target in self.out_of_range(unit, folder)
+      if target is not None and not target.get('skip') and target['id'] != unit['id'] and target['id'] not in editable
+    }
+    return {key: targets[key] for key in sorted(deletions(reply)) if key in targets}
 
   def own_dropped(self, folder):
     """{path: why} of the pictures the unit's own 「## 画面」 marks 无用."""
@@ -1065,12 +1102,23 @@ class Run:
     if not found or not valid_fix(found['response']):
       self.reject_fix(key)
       raise StagedError(f'{key} 没有收到可用的修改；再运行同一条命令接着改')
+    if blocked := self.blocked_deletions(unit, folder, found['response'], {unit['id']}):
+      items = '、'.join(f'{item}（时间在 {target}）' for item, target in blocked.items())
+      self.say(f'{key} 要删掉越界条目但目标单元本轮不能修改，要它保留并说明')
+      found = self.turn(f'{key}-hold', prompts.HOLD_MOVES.format(items=items), conversation)
+      if (
+        not found
+        or not valid_fix(found['response'])
+        or self.blocked_deletions(unit, folder, found['response'], {unit['id']})
+      ):
+        self.reject_fix(key)
+        raise StagedError(f'{key} 没有收到可用的修改；再运行同一条命令接着改')
     self.take_fix(folder, key, found['response'], problems, pictures)
     return found
 
   def reject_fix(self, key):
     # A manual chat replays a saved reply until it is removed. Keep its history, not a failed answer as input.
-    for suffix in ('', '-again', '-format'):
+    for suffix in ('', '-again', '-format', '-hold'):
       staged_chat.reply_path(self.dir / 'chat', key + suffix).unlink(missing_ok=True)
 
   def take_fix(self, folder, key, reply, problems, pictures):
@@ -1088,13 +1136,23 @@ class Run:
       }
     self.save()
 
-  def fix_many(self, due, round_):
+  def fix_many(self, due, round_, shared=None):
     """One fix turn for several units of one conversation: {unit id: its part of the reply}. A unit whose part is
-    missing or unreadable must be retried before publishing."""
-    if len(due) == 1:
+    missing or unreadable must be retried before publishing. A unit whose out-of-range item names a unit in the same
+    conversation is offered that target's current body and may write it in the same turn."""
+    shared = shared if shared is not None else [unit for unit, *_ in due]
+    editable = {unit['id'] for unit in shared if (self.dir / 'units' / unit['id'] / 'body.md').is_file()}
+    by_id = {unit['id']: unit for unit in shared if unit['id'] in editable}
+    receivers = {}
+    for unit, folder, problems, pictures in due:
+      for item, second, target in self.out_of_range(unit, folder):
+        if target and not target.get('skip') and target['id'] in editable and target['id'] != unit['id']:
+          receivers.setdefault(target['id'], []).append((unit['id'], item, clock(second)))
+    if len(due) == 1 and not receivers:
       unit, folder, problems, pictures = due[0]
       found = self.fix(unit, folder, f'W-{unit["id"]}-fix{round_}', problems, pictures)
       return {unit['id']: found['response']} if found else {}
+    due_by_id = {unit['id']: (unit, folder, problems, pictures) for unit, folder, problems, pictures in due}
     conversation = self.conversation_of(due[0][0])
     key = 'W-' + '+'.join(unit['id'] for unit, *_ in due) + f'-fix{round_}'
     parts = []
@@ -1113,24 +1171,73 @@ class Run:
           problems=told,
         )
       )
+    receiver_parts = []
+    for uid in sorted(receivers, key=lambda item: by_id[item]['start']):
+      target = by_id[uid]
+      folder = self.dir / 'units' / uid
+      body = section(read(folder / 'body.md') or '', '正文') or '无'
+      number = max((int(name[1:]) for name in blocks(body)), default=-1) + 1
+      moved = '\n'.join(f'- {source} 的 {item} 时间 `{at}`' for source, item, at in receivers[uid])
+      receiver_parts.append(
+        f'----- {uid}：「{target["title"]}」（`{clock(target["start"])}`–`{clock(target["end"])}`）-----\n'
+        f'当前「## 正文」（新条目从 S{number} 往后编）：\n{body}\n'
+        f'时间落在这个单元的越界条目：\n{moved}'
+      )
+    receivers_text = ''
+    if receiver_parts:
+      receivers_text = '\n\n' + prompts.FIXES_RECEIVERS.format(units='\n\n'.join(receiver_parts))
     with self.talk(conversation):
-      found = self.turn(key, prompts.FIXES.format(units='\n\n'.join(parts)), conversation)
+      found = self.turn(key, prompts.FIXES.format(units='\n\n'.join(parts), receivers=receivers_text), conversation)
       if found is not None and not re.search(r'^##\s', found['response'], re.MULTILINE):  # empty reply
         again = self.turn(f'{key}-again', prompts.AGAIN, conversation)
         found = again if again and re.search(r'^##\s', again['response'], re.MULTILINE) else None
-    if not found:
-      self.reject_fix(key)
-      raise StagedError(f'{key} 没有收到修改；再运行同一条命令接着改')
-    cut = re.split(r'(?m)^\s*=+\s*(U\d{6})\b[^\n]*$', found['response'])
-    replies = {cut[i]: cut[i + 1] for i in range(1, len(cut) - 1, 2)}
-    taken = {}
-    for unit, folder, problems, pictures in due:
-      reply = replies.get(unit['id'], '')
-      if not valid_fix(reply):
-        continue
-      self.take_fix(folder, f'W-{unit["id"]}-fix{round_}', reply, problems, pictures)
-      taken[unit['id']] = reply
-    if missing := [unit['id'] for unit, *_ in due if unit['id'] not in taken]:
+      if not found:
+        self.reject_fix(key)
+        raise StagedError(f'{key} 没有收到修改；再运行同一条命令接着改')
+      taken = {}
+      blocked = {}
+
+      def consume(response):
+        cut = re.split(r'(?m)^\s*=+\s*(U\d{6})\b[^\n]*$', response)
+        replies = {cut[i]: cut[i + 1] for i in range(1, len(cut) - 1, 2)}
+        order = sorted(receivers, key=lambda uid: by_id[uid]['start']) + [
+          uid for uid in due_by_id if uid not in receivers
+        ]
+        for uid in order:
+          if uid in taken:
+            continue
+          reply = replies.get(uid, '')
+          if not reply and uid not in due_by_id:
+            continue
+          if not valid_fix(reply):
+            continue
+          stops = self.blocked_deletions(by_id[uid], self.dir / 'units' / uid, reply, editable)
+          if stops:
+            blocked.setdefault(uid, {}).update(stops)
+            continue
+          if uid in due_by_id:
+            _, folder, problems, pictures = due_by_id[uid]
+          else:
+            folder, problems, pictures = self.dir / 'units' / uid, [], ''
+          self.take_fix(folder, f'W-{uid}-fix{round_}', reply, problems, pictures)
+          taken[uid] = reply
+
+      consume(found['response'])
+      if missing := [uid for uid in due_by_id if uid not in taken]:
+        why = '没有按 `===== U<编号> =====` 分开，或「## 正文」读不进来。'
+        notes = [
+          f'{uid} 的 '
+          + '、'.join(f'{item}（时间在 {target}）' for item, target in blocked[uid].items())
+          + ' 不能只删，目标单元本轮不能修改，保留它们在「## 不改」里说明'
+          for uid in missing
+          if uid in blocked
+        ]
+        if notes:
+          why += ' ' + '；'.join(notes) + '。'
+        retry = self.turn(f'{key}-format', prompts.FIXES_FORMAT.format(ids='、'.join(missing), why=why), conversation)
+        if retry and re.search(r'^##\s', retry['response'], re.MULTILINE):
+          consume(retry['response'])
+    if missing := [uid for uid in due_by_id if uid not in taken]:
       self.reject_fix(key)
       raise StagedError(f'{key} 没有收到可用的修改（{"、".join(missing)}）；再运行同一条命令接着改')
     return taken
@@ -1193,10 +1300,11 @@ class Run:
         if problems or pictures:
           due.append((unit, folder, problems, pictures))
       if due:
-        taken = self.fix_many(due, round_)
+        taken = self.fix_many(due, round_, shared)
         lasts |= taken
-        kept += [unit for unit, *_ in due if unit['id'] in taken]
-      going = [u for u in going if u in kept]
+        kept += [unit for unit in shared if unit['id'] in taken]
+      kept_ids = {u['id'] for u in kept}
+      going = [u for u in shared if u['id'] in kept_ids]
       if not going:
         break
     for unit in shared:

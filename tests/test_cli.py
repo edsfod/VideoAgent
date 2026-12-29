@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from video_agent import cli, contract, download, layout, media, processor, settings, transcript
+from video_agent import cli, contract, download, layout, media, processor, settings, transcript, yanhekt
 from video_agent.processor import asset_folder
 
 VTT = 'WEBVTT\n\nNOTE skipped\n\n00:01.000 --> 00:02.500\nfirst\n\n1\n00:00:03.000 --> 00:00:04.000\nsecond\nline\n'
@@ -144,6 +144,53 @@ def test_slides_autoslides_keeps_beside_a_screen_recording_are_taken_with_their_
     (4.5, 'slide-002.png'),
   ]
   assert all((asset / item['path']).is_file() for item in taken['slides'])
+
+
+def test_excluded_screen_pages_are_a_finished_import_with_subtitles(sample_video, tmp_path, monkeypatch, capsys):
+  video = tmp_path / 'screen_ICS.mp4'
+  video.write_bytes(sample_video.read_bytes())
+  video.with_suffix('.vtt').write_text(VTT, encoding='utf-8')
+  folder = tmp_path / 'slides_ICS'
+  folder.mkdir()
+  timeline = {
+    'events': [{'id': 'a', 'changeAt': 0, 'initialFile': 'removed.png'}, {'id': 'b', 'changeAt': 3}],
+    'resolutions': {key: {'state': 'gap', 'gapReason': 'exclusion'} for key in ('a', 'b')},
+  }
+  (folder / 'timeline.json').write_text(json.dumps(timeline), encoding='utf-8')
+  # Only the automatic import trusts the explicit exclusions, not a manually chosen empty folder.
+  with pytest.raises(processor.slide_extractor.SlideExtractorError, match='holds no slide images'):
+    processor.slide_extractor.import_folder(folder, tmp_path / 'manual')
+  args = [str(video), '-o', str(tmp_path / 'work')]
+  assert cli.main(['show', *args]) == 0
+  assert json.loads(capsys.readouterr().out)['direct_import']
+  monkeypatch.setattr(processor, '_extractor_found', lambda executable: True)
+  monkeypatch.setattr(media, 'sample_frames', lambda *a, **k: pytest.fail('sampled frames'))
+  monkeypatch.setattr(media, 'screen_pages', lambda *a, **k: pytest.fail('looked for pages'))
+  monkeypatch.setattr(processor.slide_extractor, 'extract', lambda *a, **k: pytest.fail('extracted again'))
+  assert cli.main(['process', *args]) == 0
+  asset = asset_folder(tmp_path / 'work', video.resolve())
+  manifest = json.loads((asset / 'manifest.json').read_text(encoding='utf-8'))
+  taken = manifest['slide_extraction']
+  assert not taken['slides'] and not taken['enabled'] and not taken['error']
+  assert taken['imported'] == str(folder.resolve())
+  assert json.loads((asset / taken['timeline']).read_text(encoding='utf-8')) == timeline
+  assert 'first' in (asset / 'transcript.srt').read_text(encoding='utf-8')
+
+
+def test_missing_images_are_not_proof_that_autoslides_excluded_every_page(tmp_path):
+  video = tmp_path / 'screen_ICS.mp4'
+  folder = tmp_path / 'slides_ICS'
+  folder.mkdir()
+  assert yanhekt.prepared(video) is None
+  excluded = {'state': 'gap', 'gapReason': 'exclusion'}
+  events = [{'id': 'a'}, {'id': 'b'}]
+  for other in [None, {}, {'state': 'canonical', 'file': 'missing.png'}, {'state': 'gap', 'gapReason': 'error'}]:
+    data = {'events': events, 'resolutions': {'a': excluded, 'b': other}}
+    (folder / 'timeline.json').write_text(json.dumps(data), encoding='utf-8')
+    assert yanhekt.prepared(video) is None
+  for bad in (b'{', b'[]', b'{"events":[],"resolutions":{}}', b'\xff'):
+    (folder / 'timeline.json').write_bytes(bad)
+    assert yanhekt.prepared(video) is None
 
 
 def test_without_yanhekt_such_a_recording_is_processed_like_any_video(sample_video, tmp_path):
