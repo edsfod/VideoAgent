@@ -19,6 +19,7 @@ API = 'https://api.github.com'
 # (key prefix, how many newest caches to keep). Order matters: longer/more specific prefixes first.
 FAMILIES = [
   ('installer-experiment-', 0),
+  ('installer-cli-', 2),
   ('installer-', 2),
   ('electron-builder-', 1),
   ('electron-', 1),

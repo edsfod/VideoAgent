@@ -120,6 +120,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          save-cache: false # the cli job saves the shared uv cache
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -154,23 +156,34 @@ jobs:
           name: ffmpeg-lgpl
           path: build/ffmpeg
           retention-days: 30
-      - name: Compute installer cache key
-        id: key
+      # The CLI build and the installer depend on different inputs; a GUI-only change reuses the CLI build.
+      - name: Compute cache keys
+        id: keys
         shell: bash
         env:
-          HASH: ${{ hashFiles('src/**', 'gui/src/**', 'gui/assets/**', 'gui/installer/**', 'gui/package.json', 'gui/package-lock.json', 'packaging/**', 'pyproject.toml', 'uv.lock', 'PRIVACY.md', 'LICENSE', '.github/actions/ffmpeg/action.yml') }}
-        run: echo "key=installer-v1-${{ runner.os }}-$HASH" >> "$GITHUB_OUTPUT"
+          CLI_HASH: ${{ hashFiles('src/**', 'packaging/**', 'pyproject.toml', 'uv.lock', 'PRIVACY.md', 'LICENSE', 'gui/assets/icon-256.png', '.github/actions/ffmpeg/action.yml') }}
+          APP_HASH: ${{ hashFiles('gui/src/**', 'gui/assets/**', 'gui/installer/**', 'gui/package.json', 'gui/package-lock.json', 'PRIVACY.md', 'LICENSE') }}
+        run: |
+          echo "cli=installer-cli-v1-${{ runner.os }}-$CLI_HASH" >> "$GITHUB_OUTPUT"
+          echo "app=installer-v1-${{ runner.os }}-$APP_HASH-$CLI_HASH" >> "$GITHUB_OUTPUT"
+      - name: Restore CLI cache
+        id: cli-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/cli
+            build/PRIVACY.txt
+          key: ${{ steps.keys.outputs.cli }}
       - name: Restore installer cache
         id: installer-cache
         uses: actions/cache/restore@v6
         with:
-          path: |
-            gui/dist
-            build/cli
-            build/PRIVACY.txt
-          key: ${{ steps.key.outputs.key }}
-      - if: steps.installer-cache.outputs.cache-hit != 'true'
+          path: gui/dist
+          key: ${{ steps.keys.outputs.app }}
+      - if: steps.cli-cache.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@v10.3.0
+        with:
+          save-cache: false # the cli job saves the shared uv cache
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -185,6 +198,30 @@ jobs:
       - run: Add-Content $env:GITHUB_PATH "$env:GITHUB_WORKSPACE\build\ffmpeg\bin" # only to make the test video
       - run: npm ci
         working-directory: gui
+      - name: Build CLI
+        if: steps.cli-cache.outputs.cache-hit != 'true'
+        working-directory: gui
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          for ($i = 1; $i -le 3; $i++) {
+            npm run build:cli
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($i -lt 3) {
+              Write-Host "::warning::npm run build:cli failed (attempt $i/3), retrying in 30s"
+              Start-Sleep -Seconds 30
+            }
+          }
+          exit 1
+      - name: Save CLI cache
+        if: success() && steps.cli-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/cli
+            build/PRIVACY.txt
+          key: ${{ steps.keys.outputs.cli }}
       - name: Build installer
         if: steps.installer-cache.outputs.cache-hit != 'true'
         working-directory: gui
@@ -193,10 +230,10 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
           for ($i = 1; $i -le 3; $i++) {
-            npm run dist
+            npm run dist:app
             if ($LASTEXITCODE -eq 0) { exit 0 }
             if ($i -lt 3) {
-              Write-Host "::warning::npm run dist failed (attempt $i/3), retrying in 30s"
+              Write-Host "::warning::npm run dist:app failed (attempt $i/3), retrying in 30s"
               Remove-Item -Recurse -Force dist -ErrorAction SilentlyContinue
               Start-Sleep -Seconds 30
             }
@@ -206,11 +243,8 @@ jobs:
         if: success() && steps.installer-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: |
-            gui/dist
-            build/cli
-            build/PRIVACY.txt
-          key: ${{ steps.key.outputs.key }}
+          path: gui/dist
+          key: ${{ steps.keys.outputs.app }}
       - run: Add-Content $env:GITHUB_PATH "$env:GITHUB_WORKSPACE\build\cli\video-agent"
       - run: npm run test:dist
         working-directory: gui

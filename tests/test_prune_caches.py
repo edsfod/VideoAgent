@@ -36,6 +36,9 @@ def test_keeps_newest_per_family_and_specific_prefixes_win():
     cache(13, 'installer-v1-ccc', '2026-12-29T00:00:00Z'),
     cache(14, 'installer-experiment-v2-aaa', '2026-12-29T00:00:00Z'),
     cache(15, 'other-cache', '2026-12-01T00:00:00Z'),
+    cache(16, 'installer-cli-v1-aaa', '2026-12-18T00:00:00Z'),
+    cache(17, 'installer-cli-v1-bbb', '2026-12-20T00:00:00Z'),
+    cache(18, 'installer-cli-v1-ccc', '2026-12-29T00:00:00Z'),
   ]
   deleted = {entry['id'] for entry in module.select_deletions(caches)}
-  assert deleted == {1, 3, 5, 7, 9, 11, 14}
+  assert deleted == {1, 3, 5, 7, 9, 11, 14, 16}
