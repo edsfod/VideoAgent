@@ -11,6 +11,12 @@ const path = require('node:path');
 const GUI = path.resolve(__dirname, '..');
 const SHARDS = ['media', 'summary', 'unit', 'library', 'settings'];
 
+if (!process.env.VA_E2E_EXE) {
+  // In a fresh checkout the electron package fetches its binary on first require; do it once here, before the shards
+  // start, so they do not all try to install it into node_modules at the same time.
+  require('electron');
+}
+
 function run(args, env, exit) {
   const child = spawn(process.execPath, args, { cwd: GUI, env, stdio: exit ? 'inherit' : ['ignore', 'pipe', 'pipe'], windowsHide: true });
   return child;
