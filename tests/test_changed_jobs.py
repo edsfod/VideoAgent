@@ -86,7 +86,7 @@ def test_docs_gitignore_and_workflow_run_no_test_job(tmp_path):
       'README.md': '# Demo\n\nmore\n',
     },
   )
-  assert jobs(tmp_path, base) == 'jobs: cli=false gui=false installer=false'
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=false installer=false'
 
 
 def test_dev_dependencies_and_tool_config_run_only_cli(tmp_path):
@@ -95,7 +95,7 @@ def test_dev_dependencies_and_tool_config_run_only_cli(tmp_path):
     'line-length = 120', 'line-length = 100'
   )
   commit(tmp_path, {'pyproject.toml': dev_pyproject, 'uv.lock': 'version = "1.1.0"\n'})
-  assert jobs(tmp_path, base) == 'jobs: cli=true gui=false installer=false'
+  assert jobs(tmp_path, base) == 'jobs: cli=true gui_unit=false gui_window=false installer=false'
 
 
 def test_runtime_dependencies_run_every_job(tmp_path):
@@ -104,45 +104,45 @@ def test_runtime_dependencies_run_every_job(tmp_path):
     'dependencies = ["requests>=2"]', 'dependencies = ["requests>=2", "httpx>=1"]'
   )
   commit(tmp_path, {'pyproject.toml': runtime_pyproject, 'uv.lock': 'version = "1.1.0"\n'})
-  assert jobs(tmp_path, base) == 'jobs: cli=true gui=true installer=true'
+  assert jobs(tmp_path, base) == 'jobs: cli=true gui_unit=true gui_window=true installer=true'
 
 
 def test_gui_package_scripts_only_run_gui(tmp_path):
   base = make_repo(tmp_path)
   package = dict(BASE_PACKAGE, scripts={'test': 'node --test', 'coverage': 'node scripts/coverage.js'})
   commit(tmp_path, {'gui/package.json': json.dumps(package, indent=2) + '\n'})
-  assert jobs(tmp_path, base) == 'jobs: cli=false gui=true installer=false'
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=true gui_window=true installer=false'
 
 
 def test_gui_package_build_or_dependencies_run_gui_and_installer(tmp_path):
   base = make_repo(tmp_path)
   package = dict(BASE_PACKAGE, dependencies={'a': '2'})
   commit(tmp_path, {'gui/package.json': json.dumps(package, indent=2) + '\n'})
-  assert jobs(tmp_path, base) == 'jobs: cli=false gui=true installer=true'
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=true gui_window=true installer=true'
 
 
-def test_gui_dev_scripts_run_gui_only(tmp_path):
+def test_gui_scripts_under_test_run_gui_unit_only(tmp_path):
   base = make_repo(tmp_path)
   commit(tmp_path, {'gui/scripts/coverage.js': '// coverage helper\n'})
-  assert jobs(tmp_path, base) == 'jobs: cli=false gui=true installer=false'
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=true gui_window=false installer=false'
 
 
 def test_src_tests_scripts_gui_and_packaging_map_to_their_jobs(tmp_path):
   base = make_repo(tmp_path)
   commit(tmp_path, {'src/video_agent/extra.py': 'x = 1\n'})
-  assert jobs(tmp_path, base) == 'jobs: cli=true gui=true installer=false'
+  assert jobs(tmp_path, base) == 'jobs: cli=true gui_unit=true gui_window=true installer=false'
   base = git(tmp_path, 'rev-parse', 'HEAD').strip()
   commit(tmp_path, {'tests/test_extra.py': 'def test_x():\n  pass\n', 'scripts/extra.py': 'x = 1\n'})
-  assert jobs(tmp_path, base) == 'jobs: cli=true gui=false installer=false'
+  assert jobs(tmp_path, base) == 'jobs: cli=true gui_unit=false gui_window=false installer=false'
   base = git(tmp_path, 'rev-parse', 'HEAD').strip()
   commit(tmp_path, {'gui/src/extra.js': 'const x = 1;\n'})
-  assert jobs(tmp_path, base) == 'jobs: cli=false gui=true installer=false'
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=true gui_window=true installer=false'
   base = git(tmp_path, 'rev-parse', 'HEAD').strip()
   commit(tmp_path, {'packaging/extra.txt': 'x\n'})
-  assert jobs(tmp_path, base) == 'jobs: cli=false gui=false installer=true'
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=false installer=true'
   base = git(tmp_path, 'rev-parse', 'HEAD').strip()
   commit(tmp_path, {'unknown.bin': 'x\n'})
-  assert jobs(tmp_path, base) == 'jobs: cli=true gui=true installer=true'
+  assert jobs(tmp_path, base) == 'jobs: cli=true gui_unit=true gui_window=true installer=true'
 
 
 def test_combined_test_tooling_and_gui_changes_skip_installer(tmp_path):
@@ -163,7 +163,7 @@ def test_combined_test_tooling_and_gui_changes_skip_installer(tmp_path):
       'tests/test_extra.py': 'def test_x():\n  pass\n',
     },
   )
-  assert jobs(tmp_path, base) == 'jobs: cli=true gui=true installer=false'
+  assert jobs(tmp_path, base) == 'jobs: cli=true gui_unit=true gui_window=true installer=false'
 
 
 def test_version_only_commit_runs_only_cli(tmp_path):
@@ -186,7 +186,25 @@ def test_version_only_commit_runs_only_cli(tmp_path):
     DOCS + 'releases/v1.1.0.md': '# 1.1.0\n',
   }
   commit(tmp_path, changed)
-  assert jobs(tmp_path, base) == 'jobs: cli=true gui=false installer=false'
+  assert jobs(tmp_path, base) == 'jobs: cli=true gui_unit=false gui_window=false installer=false'
+
+
+def test_gui_test_and_script_files_run_their_own_job(tmp_path):
+  base = make_repo(tmp_path)
+  commit(tmp_path, {'gui/test/e2e.test.js': '// e2e\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=true installer=false'
+  base = git(tmp_path, 'rev-parse', 'HEAD').strip()
+  commit(tmp_path, {'gui/test/accounts-logic.test.js': '// unit\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=true gui_window=false installer=false'
+  base = git(tmp_path, 'rev-parse', 'HEAD').strip()
+  commit(tmp_path, {'gui/test/update-install.test.js': '// installer\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=false installer=true'
+  base = git(tmp_path, 'rev-parse', 'HEAD').strip()
+  commit(tmp_path, {'gui/scripts/screenshots.js': '// screenshot helper\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=false installer=false'
+  base = git(tmp_path, 'rev-parse', 'HEAD').strip()
+  commit(tmp_path, {'gui/scripts/sign-update.js': '// sign helper\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=true gui_window=false installer=false'
 
 
 def test_main_push_compares_with_the_last_successful_main_run(tmp_path, monkeypatch, capsys):
@@ -213,7 +231,7 @@ def test_main_push_compares_with_the_last_successful_main_run(tmp_path, monkeypa
   out = capsys.readouterr().out
   # The middle commit changed CLI code, so comparing with the last success covers cli and gui even when head only
   # touches docs; comparing with BEFORE would skip both.
-  assert 'jobs: cli=true gui=true installer=false' in out
+  assert 'jobs: cli=true gui_unit=true gui_window=true installer=false' in out
 
 
 def test_main_push_runs_all_jobs_when_no_main_run_is_available(tmp_path, monkeypatch, capsys):
@@ -236,4 +254,4 @@ def test_main_push_runs_all_jobs_when_no_main_run_is_available(tmp_path, monkeyp
   monkeypatch.delenv('GITHUB_OUTPUT', raising=False)
   monkeypatch.chdir(tmp_path)
   module.main([])
-  assert 'jobs: cli=true gui=true installer=true' in capsys.readouterr().out
+  assert 'jobs: cli=true gui_unit=true gui_window=true installer=true' in capsys.readouterr().out

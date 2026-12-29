@@ -1,15 +1,16 @@
 """Which test.yml jobs a push needs, from the files it changed.
 
 Usage: python3 .github/scripts/changed_jobs.py [base [head]]; head defaults to HEAD. Prints the jobs and appends
-cli=, gui= and installer= to $GITHUB_OUTPUT (or prints them when run by hand).
+cli=, gui_unit=, gui_window= and installer= to $GITHUB_OUTPUT (or prints them when run by hand).
 
 The jobs follow how the parts depend on each other: the window drives the real CLI (it must not duplicate its
-logic), and the installer bundles the CLI and the window. CLI code runs cli and gui; window code runs gui; installer
-and packaging changes run installer. Multi-purpose files are classified by their change: pyproject.toml only runs the
-cli job when its dev tools or tool config changed (runtime dependencies or build settings run everything), gui/package.json
-only runs gui when only its scripts changed, and a lockfile follows a dev-only pyproject change. Documentation, workflow
-and tooling config changes run no test job. A file no rule knows runs every job, so a missing rule costs time, never a
-test.
+logic), its unit tests run apart from its window tests, and the installer bundles the CLI and the window. CLI code
+runs cli and both GUI jobs; window code runs both GUI jobs; a GUI test file runs its own job; installer and packaging
+changes run installer. Multi-purpose files are classified by their change: pyproject.toml only runs the cli job when
+its dev tools or tool config changed (runtime dependencies or build settings run everything), gui/package.json only
+runs the GUI jobs when only its scripts changed, and a lockfile follows a dev-only pyproject change. Documentation,
+workflow and tooling config changes run no test job. A file no rule knows runs every job, so a missing rule costs time,
+never a test.
 
 Without a base every job runs. The base is what the branch adds to main (all its commits, also those of runs a later
 push cancelled), what a push to main added since the last successful main run, or a pull request's base. A push to
@@ -109,20 +110,26 @@ def gui_package_kind(old_text, new_text):
 def classify(file, base, head, pyproject_runtime):
   if file == 'pyproject.toml':
     if pyproject_runtime:
-      return 'CLI runtime dependencies or build: all', (True, True, True)
-    return 'CLI dev tooling or tool config: cli', (True, False, False)
+      return 'CLI runtime dependencies or build: all', (True, True, True, True)
+    return 'CLI dev tooling or tool config: cli', (True, False, False, False)
   if file == 'uv.lock':
     if pyproject_runtime is not None and not pyproject_runtime:
-      return 'lockfile follows pyproject dev tooling: cli', (True, False, False)
-    return 'CLI dependencies or lockfile: all', (True, True, True)
+      return 'lockfile follows pyproject dev tooling: cli', (True, False, False, False)
+    return 'CLI dependencies or lockfile: all', (True, True, True, True)
   if file == 'gui/package.json':
     if gui_package_kind(show(base, file), show(head, file)) == 'scripts':
-      return 'GUI scripts: gui', (False, True, False)
-    return 'package config or dependencies: gui, installer', (False, True, True)
+      return 'GUI scripts: gui_unit, gui_window', (False, True, True, False)
+    return 'package config or dependencies: gui_unit, gui_window, installer', (False, True, True, True)
   if file in ('gui/test/installer-path.test.js', 'gui/test/update-install.test.js'):
-    return 'installer tests: installer', (False, False, True)
+    return 'installer tests: installer', (False, False, False, True)
+  if file in ('gui/test/e2e.test.js', 'gui/test/update.test.js'):
+    return 'window tests: gui_window', (False, False, True, False)
+  if file.startswith('gui/test/'):
+    return 'GUI unit tests: gui_unit', (False, True, False, False)
   if file.startswith('gui/scripts/'):
-    return 'GUI dev scripts: gui', (False, True, False)
+    if file in ('gui/scripts/coverage.js', 'gui/scripts/sign-update.js'):
+      return 'GUI scripts under test: gui_unit', (False, True, False, False)
+    return 'GUI dev script: none', (False, False, False, False)
   if file.startswith('gui/'):
     installer = (
       file in ('gui/package-lock.json', 'gui/dev-app-update.yml', 'gui/src/updater.js', 'gui/src/update-plan.js',
@@ -130,21 +137,21 @@ def classify(file, base, head, pyproject_runtime):
       or file.startswith(('gui/installer/', 'gui/assets/'))
     )
     if installer:
-      return 'package, install or update: gui, installer', (False, True, True)
-    return 'window: gui', (False, True, False)
+      return 'package, install or update: gui_unit, gui_window, installer', (False, True, True, True)
+    return 'window code: gui_unit, gui_window', (False, True, True, False)
   if file.startswith('src/'):
-    return 'CLI: cli, gui', (True, True, False)
+    return 'CLI: cli, gui_unit, gui_window', (True, True, True, False)
   if file.startswith(('tests/', 'scripts/')):
-    return 'CLI tests or maintenance scripts: cli', (True, False, False)
+    return 'CLI tests or maintenance scripts: cli', (True, False, False, False)
   if file.startswith(('packaging/', '.github/actions/ffmpeg/')):
-    return 'packaging: installer', (False, False, True)
+    return 'packaging: installer', (False, False, False, True)
   if (
     file in ('.gitignore', '.gitattributes', 'LICENSE')
     or file.endswith('.md')
     or file.startswith(('docs/', 'notes/', '.github/'))
   ):
-    return 'documentation or tooling config: none', (False, False, False)
-  return 'unknown: all', (True, True, True)
+    return 'documentation or tooling config: none', (False, False, False, False)
+  return 'unknown: all', (True, True, True, True)
 
 
 def main(argv):
@@ -165,10 +172,10 @@ def main(argv):
   if base and git('cat-file', '-e', f'{base}^{{commit}}', check=False).returncode:
     base = ''
 
-  cli = gui = installer = False
+  cli = gui_unit = gui_window = installer = False
   if not base:
     print('no base to compare with: every job runs')
-    cli = gui = installer = True
+    cli = gui_unit = gui_window = installer = True
   else:
     changed = [name for name in git('diff', '--name-only', base, head).stdout.splitlines() if name]
     print(f'files changed since {git("rev-parse", "--short", base).stdout.strip()}:')
@@ -176,20 +183,23 @@ def main(argv):
     if 'pyproject.toml' in changed:
       pyproject_runtime = runtime_toml_changed(show(base, 'pyproject.toml'), show(head, 'pyproject.toml'))
     for file in changed:
-      why, (use_cli, use_gui, use_installer) = classify(file, base, head, pyproject_runtime)
-      cli, gui, installer = cli or use_cli, gui or use_gui, installer or use_installer
+      why, (use_cli, use_gui_unit, use_gui_window, use_installer) = classify(file, base, head, pyproject_runtime)
+      cli = cli or use_cli
+      gui_unit = gui_unit or use_gui_unit
+      gui_window = gui_window or use_gui_window
+      installer = installer or use_installer
       print(f'  {file} ({why})')
 
   # A release commit (scripts/bump_version.py and its notes) changes nothing but the version where it is written; the
   # code it carries passed on the commit before, so only the cli job's check that every file agrees runs, and the
   # release workflow builds the installer itself.
-  if base and (gui or installer):
+  if base and (gui_unit or gui_window or installer):
     result = subprocess.run(
       [sys.executable, str(VERSION_ONLY), base, head], capture_output=True, text=True, encoding='utf-8', check=False
     )
     if result.returncode == 0 and result.stdout.strip() == 'yes':
       print('only the version changed: the cli job checks that every file agrees; gui and installer have nothing new to test')
-      cli, gui, installer = True, False, False
+      cli, gui_unit, gui_window, installer = True, False, False, False
 
   if base and os.environ.get('EVENT') == 'push' and os.environ.get('REF') == 'main' and os.environ.get('SHA'):
     tested = 0
@@ -208,14 +218,20 @@ def main(argv):
     if tested > 0:
       print(f'{os.environ["SHA"][:7]} already passed on its branch: main only fills caches that changed')
       changed = [name for name in git('diff', '--name-only', base, head).stdout.splitlines() if name]
-      cli = gui = installer = False
+      cli = gui_unit = gui_window = installer = False
       if 'gui/package-lock.json' in changed:
-        gui = installer = True
+        gui_unit = gui_window = installer = True
       if any(name in ('packaging/ffmpeg/build.sh', '.github/actions/ffmpeg/action.yml') for name in changed):
         installer = True
 
-  values = f'cli={str(cli).lower()}\ngui={str(gui).lower()}\ninstaller={str(installer).lower()}\n'
-  print(f'jobs: cli={str(cli).lower()} gui={str(gui).lower()} installer={str(installer).lower()}')
+  values = (
+    f'cli={str(cli).lower()}\ngui_unit={str(gui_unit).lower()}\n'
+    f'gui_window={str(gui_window).lower()}\ninstaller={str(installer).lower()}\n'
+  )
+  print(
+    f'jobs: cli={str(cli).lower()} gui_unit={str(gui_unit).lower()} '
+    f'gui_window={str(gui_window).lower()} installer={str(installer).lower()}'
+  )
   output = os.environ.get('GITHUB_OUTPUT')
   if output:
     with open(output, 'a', encoding='utf-8') as file:

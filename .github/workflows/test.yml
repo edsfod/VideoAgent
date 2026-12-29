@@ -8,19 +8,20 @@ on:
 
 # A newer push to the same branch replaces a run still going, so a fixed intermediate commit does not report a
 # failure. On main the base is the last successful main run, so commits of a cancelled intermediate run are covered by
-# the next run. The cli, gui and installer jobs all take the LGPL FFmpeg the installer ships (.github/actions/ffmpeg): from
-# the cache or the prebuilt archive in seconds; only a real change to packaging/ffmpeg/build.sh compiles it, about 22
-# minutes in each job, until its prebuilt archive is published (docs/development.md).
+# the next run. The cli, gui_window and installer jobs take the LGPL FFmpeg the installer ships
+# (.github/actions/ffmpeg): from the cache or the prebuilt archive in seconds; only a real change to
+# packaging/ffmpeg/build.sh compiles it, about 22 minutes in each job, until its prebuilt archive is published
+# (docs/development.md).
 #
 # The installer job sets the time of a run (about 5 minutes when FFmpeg comes from the cache or the prebuilt archive).
 # npm packages, and the Electron and electron-builder downloads, are cached on gui/package-lock.json; the installer job
 # makes its test video with the LGPL FFmpeg instead of installing another one.
 #
-# Each job runs only when the push changed something it tests (.github/scripts/changed-jobs.sh): a change to the
-# documentation runs none of them, the window's code runs gui, the CLI's code runs cli and gui, and packaging or
-# updater changes run installer. The changes job itself checks on every push that the numbers and links the
-# documentation and comments cite exist (scripts/verify_doc_references.py). A skipped job counts as passed, so
-# fast-forwarding main after a passed run still means every needed job passed.
+# Each job runs only when the push changed something it tests (.github/scripts/changed-jobs.sh): documentation runs
+# none; GUI unit tests run gui_unit, window tests run gui_window, and window code runs both; CLI code runs cli and
+# both GUI jobs; packaging or updater changes run installer. The changes job itself checks on every push that the
+# numbers and links the documentation and comments cite exist (scripts/verify_doc_references.py). A skipped job
+# counts as passed, so fast-forwarding main after a passed run still means every needed job passed.
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
@@ -34,7 +35,8 @@ jobs:
       actions: read
     outputs:
       cli: ${{ steps.pick.outputs.cli }}
-      gui: ${{ steps.pick.outputs.gui }}
+      gui_unit: ${{ steps.pick.outputs.gui_unit }}
+      gui_window: ${{ steps.pick.outputs.gui_window }}
       installer: ${{ steps.pick.outputs.installer }}
     steps:
       - uses: actions/checkout@v7
@@ -70,9 +72,32 @@ jobs:
       - run: uv run pytest --cov --cov-report=term
       - run: uvx --from . video-agent --help
 
-  gui:
+  gui_unit:
     needs: changes
-    if: needs.changes.outputs.gui == 'true'
+    if: needs.changes.outputs.gui_unit == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - uses: actions/cache@v6
+        with:
+          path: ~\AppData\Local\electron\Cache
+          key: electron-${{ hashFiles('gui/package-lock.json') }}
+      - run: npm ci
+        working-directory: gui
+      - run: npm run typecheck
+        working-directory: gui
+      - run: npm run coverage
+        working-directory: gui
+
+  gui_window:
+    needs: changes
+    if: needs.changes.outputs.gui_window == 'true'
     runs-on: windows-latest
     timeout-minutes: 35 # ~3 min on FFmpeg hit/prebuilt; cold MSYS2 FFmpeg compile takes ~22 min
     steps:
@@ -92,10 +117,6 @@ jobs:
       - run: uv tool install .
       - run: Add-Content $env:GITHUB_PATH "$env:USERPROFILE\.local\bin"
       - run: npm ci
-        working-directory: gui
-      - run: npm run typecheck
-        working-directory: gui
-      - run: npm run coverage
         working-directory: gui
       - run: npm run test:window
         working-directory: gui

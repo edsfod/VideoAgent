@@ -9,6 +9,7 @@ uv run pytest              # 命令行工具的测试
 uv run pytest --cov        # 同上，并打印覆盖率报告（只报告，不设门槛）
 cd gui; npm ci; npm test   # 桌面程序的测试，含端到端测试（会打开窗口）
 cd gui; npm run coverage   # 桌面程序不开窗口的单元测试，打印覆盖率报告（只报告，不设门槛）
+cd gui; npm run test:window # 桌面程序的窗口测试：端到端与更新测试（会打开窗口）
 npm run dist               # 先用 PyInstaller 打包命令行工具（需要 uv，以及 build/ffmpeg：CI 的 ffmpeg-lgpl 产物，或在 MSYS2 里运行 packaging/ffmpeg/build.sh），再打包安装程序
 npm run screenshots -- <工作区> <视频>   # 重新生成 README 的截图
 ```
@@ -30,7 +31,7 @@ npm run screenshots -- <工作区> <视频>   # 重新生成 README 的截图
 
 - 门禁位置（日常直接推 main、发布前等 CI 通过）见 [ADR-0017](adr/0017-release-gate.md)。
 - 本机：`pre-push` 钩子（`scripts/githooks/pre-push`）只跑秒级静态检查：文档引用检查（`scripts/verify_doc_references.py`）、写法检查（`scripts/lint_writing.py`）、命令行的 ruff、格式、mypy、lint-imports，以及 GUI 的类型检查；不在 push 上跑测试和打包。推送的提交都已在远端，或工作区有未提交改动时跳过并说明。
-- GitHub（`.github/workflows/test.yml`）：按改动挑任务（路由规则在 `.github/scripts/changed_jobs.py`；`workflow_dispatch` 手动运行跑全部任务）。changes 任务在 Ubuntu 上跑文档引用检查和写法检查；cli、gui、installer 任务在 Windows 上。cli 任务跑命令行的检查（含 lint-imports）和覆盖率报告；gui 任务跑类型检查、单测覆盖率报告（`npm run coverage`）和窗口测试（`npm run test:window`，端到端与更新测试）；installer 任务（构建、PATH 选项、静默安装、更新安装）只在运行时依赖、打包、安装器、图标、更新器改了时跑；只改 dev 依赖/工具配置、GUI 的 npm scripts、文档或 CI 配置不会拉起无关任务。只改版本号的提交（`.github/scripts/version_only.py`）只跑版本号检查。同一分支上被新推送取代的运行会取消，main 上以最近一次成功的运行作为比较基准，被取消的中间提交由下一次运行覆盖；每个任务都有时限。
+- GitHub（`.github/workflows/test.yml`）：按改动挑任务（路由规则在 `.github/scripts/changed_jobs.py`；`workflow_dispatch` 手动运行跑全部任务）。changes 任务在 Ubuntu 上跑文档引用检查和写法检查；cli、gui_unit、gui_window、installer 任务在 Windows 上。cli 任务跑命令行的检查（含 lint-imports）和覆盖率报告；gui_unit 跑类型检查和单测覆盖率报告（`npm run coverage`）；gui_window 跑窗口测试（`npm run test:window`，端到端与更新测试）；installer 任务（构建、PATH 选项、静默安装、更新安装）只在运行时依赖、打包、安装器、图标、更新器改了时跑。GUI 单测、窗口测试、开发脚本等按改动的文件选任务；只改 dev 依赖/工具配置、文档或 CI 配置不会拉起无关任务。只改版本号的提交（`.github/scripts/version_only.py`）只跑版本号检查。同一分支上被新推送取代的运行会取消，main 上以最近一次成功的运行作为比较基准，被取消的中间提交由下一次运行覆盖；每个任务都有时限。
 - git 钩子：`sh scripts/githooks/install.sh` 把 `scripts/githooks/` 下的 pre-commit（写法检查）、commit-msg（AI 署名、写法检查）和 pre-push 装进 `.git/hooks/`，见 [writing.md](writing.md)。
 - 本机跑端到端测试：在 `gui/` 下 `node --test --test-concurrency=1 test/e2e.test.js`，用临时的 APPDATA 和 `--user-data`。
 
