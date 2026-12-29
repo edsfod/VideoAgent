@@ -9,9 +9,10 @@ logic), its unit tests run apart from its window tests, and the installer bundle
 runs cli and both GUI jobs; window code runs both GUI jobs; a GUI test file runs its own job; installer and packaging
 changes run installer. Multi-purpose files are classified by their change: pyproject.toml only runs the cli job when
 its dev tools or tool config changed (runtime dependencies or build settings run everything), gui/package.json only
-runs the GUI jobs when only its scripts changed, and a lockfile follows a dev-only pyproject change. Documentation,
-workflow and tooling config changes run no test job. A file no rule knows runs every job, so a missing rule costs time,
-never a test.
+runs the GUI jobs when only its scripts changed, and a lockfile follows a dev-only pyproject change. A file changed
+only where scripts/bump_version.py writes the version runs only the cli job, whose version test checks that every
+file agrees, also when the commit carries other changes. Documentation, workflow and tooling config changes run no
+test job. A file no rule knows runs every job, so a missing rule costs time, never a test.
 
 Without a base every job runs. The base is what the branch adds to main (all its commits, also those of runs a later
 push cancelled), what a push to main added since the last successful main run, or a pull request's base. A push to
@@ -27,10 +28,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+import bump_version
 
 VERSION_ONLY = Path(__file__).with_name('version_only.py')
 ZERO = '0' * 40
@@ -106,6 +111,22 @@ def gui_package_kind(old_text, new_text):
     return 'package'
   keys = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
   return 'scripts' if keys and keys <= {'scripts'} else 'package'
+
+
+def version_only_change(file, base, head):
+  """Whether `file` changed only where bump_version.py writes the version from base to head."""
+  change = bump_version.CHANGES.get(file)
+  if change is None:
+    return False
+  old_text, new_text = show(base, file), show(head, file)
+  old_match = re.search(r"__version__ = '([^']+)'", show(base, 'src/video_agent/__init__.py') or '')
+  new_match = re.search(r"__version__ = '([^']+)'", show(head, 'src/video_agent/__init__.py') or '')
+  if old_text is None or new_text is None or not old_match or not new_match or old_match[1] == new_match[1]:
+    return False
+  try:
+    return change(old_text, old_match[1], new_match[1]) == new_text
+  except (KeyError, ValueError):
+    return False
 
 
 def classify(file, base, head, pyproject_runtime):
@@ -189,6 +210,10 @@ def main(argv):
     if 'pyproject.toml' in changed:
       pyproject_runtime = runtime_toml_changed(show(base, 'pyproject.toml'), show(head, 'pyproject.toml'))
     for file in changed:
+      if version_only_change(file, base, head):
+        cli = True
+        print(f'  {file} (version only: cli)')
+        continue
       why, flags = classify(file, base, head, pyproject_runtime)
       use_cli, use_gui_unit, use_gui_window, use_installer, use_path, use_dist, use_update = flags
       cli = cli or use_cli

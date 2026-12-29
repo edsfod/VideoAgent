@@ -197,6 +197,57 @@ def test_version_only_commit_runs_only_cli(tmp_path):
   assert jobs(tmp_path, base) == 'jobs: cli=true gui_unit=false gui_window=false installer=false'
 
 
+def test_version_bump_with_code_fix_only_runs_jobs_for_the_code(tmp_path):
+  base_files = {
+    'src/video_agent/__init__.py': "__version__ = '1.0.0'\n",
+    'pyproject.toml': BASE_PYPROJECT,
+    'gui/package.json': json.dumps(BASE_PACKAGE, indent=2) + '\n',
+    'gui/package-lock.json': json.dumps(
+      {'name': 'demo', 'version': '1.0.0', 'lockfileVersion': 3, 'packages': {'': {'version': '1.0.0'}}},
+      indent=2,
+    )
+    + '\n',
+    'uv.lock': '[[package]]\nname = "video-agent"\nversion = "1.0.0"\n',
+    'README.md': 'https://example.test/releases/download/v1.0.0/video_agent-1.0.0-py3-none-any.whl\n',
+  }
+  base = make_repo(tmp_path, base_files)
+  changed = {
+    'src/video_agent/__init__.py': "__version__ = '1.1.0'\n",
+    'pyproject.toml': BASE_PYPROJECT.replace('version = "1.0.0"', 'version = "1.1.0"'),
+    'gui/package.json': json.dumps(dict(BASE_PACKAGE, version='1.1.0'), indent=2) + '\n',
+    'gui/package-lock.json': json.dumps(
+      {'name': 'demo', 'version': '1.1.0', 'lockfileVersion': 3, 'packages': {'': {'version': '1.1.0'}}},
+      indent=2,
+    )
+    + '\n',
+    'uv.lock': '[[package]]\nname = "video-agent"\nversion = "1.1.0"\n',
+    'README.md': 'https://example.test/releases/download/v1.1.0/video_agent-1.1.0-py3-none-any.whl\n',
+    'src/video_agent/staged_chat.py': 'def fix():\n  return 1\n',
+    'tests/test_staged_chat.py': 'def test_fix():\n  pass\n',
+    DOCS + 'releases/v1.1.0.md': '# 1.1.0\n',
+  }
+  commit(tmp_path, changed)
+  assert jobs(tmp_path, base) == 'jobs: cli=true gui_unit=true gui_window=true installer=false'
+  assert installer_tests(tmp_path, base) == 'installer tests: path=false dist=false update=false'
+  base = git(tmp_path, 'rev-parse', 'HEAD').strip()
+  gui_changed = {
+    'src/video_agent/__init__.py': "__version__ = '1.2.0'\n",
+    'pyproject.toml': BASE_PYPROJECT.replace('version = "1.0.0"', 'version = "1.2.0"'),
+    'gui/package.json': json.dumps(dict(BASE_PACKAGE, version='1.2.0'), indent=2) + '\n',
+    'gui/package-lock.json': json.dumps(
+      {'name': 'demo', 'version': '1.2.0', 'lockfileVersion': 3, 'packages': {'': {'version': '1.2.0'}}},
+      indent=2,
+    )
+    + '\n',
+    'uv.lock': '[[package]]\nname = "video-agent"\nversion = "1.2.0"\n',
+    'README.md': 'https://example.test/releases/download/v1.2.0/video_agent-1.2.0-py3-none-any.whl\n',
+    'gui/src/fix.js': '// fix\n',
+  }
+  commit(tmp_path, gui_changed)
+  assert jobs(tmp_path, base) == 'jobs: cli=true gui_unit=true gui_window=true installer=false'
+  assert installer_tests(tmp_path, base) == 'installer tests: path=false dist=false update=false'
+
+
 def test_gui_test_and_script_files_run_their_own_job(tmp_path):
   base = make_repo(tmp_path)
   commit(tmp_path, {'gui/test/e2e.test.js': '// e2e\n'})
