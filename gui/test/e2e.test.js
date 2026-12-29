@@ -1,7 +1,7 @@
 // End-to-end test: drives the real window with Playwright and the real Video Agent CLI on a synthetic video.
 // The model is a local fake; CLI settings live in a temporary %APPDATA%. Run with `npm test`.
 
-const test = require('node:test');
+const nodeTest = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -9,6 +9,71 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron: electron } = require('playwright-core');
+
+// The window tests run as parallel shards: each shard is a test file process with its own app, temp folders and
+// servers, running only its own tests (VA_E2E_SHARD). Without a shard, every test runs in order as before.
+const SHARD = process.env.VA_E2E_SHARD || 'all';
+const SHARD_TESTS = {
+  media: [
+    'process the video from the window',
+    'the same processing is queued once, and the queue empties when it ends',
+    'transcript tab lists the lines',
+    'a correction gives a cleaned transcript and keeps the original',
+    'frames tab takes an extra frame',
+    'a subtitle file of another name replaces the transcript',
+    'a folder of slide images is taken and placed by the screen pages',
+    'remove the video from the list',
+    'added local videos are processed at once, and those without subtitles are asked about first',
+    'chosen videos are deleted together: a downloaded one with its file, a local one keeps its file',
+    'ticked tasks stop together, and 全部停止 stops the rest',
+  ],
+  summary: [
+    'summary through the model API, in one conversation with one round of view_file',
+    "summary through DeepSeek's web chat, in rounds until it asks for no more pictures",
+    'the 画面 tab shows one set of pictures, and a picture dropped by hand leaves it as a new set',
+    'a summary in the 标准 template shows the pictures of its points under them',
+    'a chat AI is carried the message, and its reply brings the next one until started over',
+    'a version note is edited in a dialog that starts from the note it has',
+    'a folder for a chat AI holds the prompt and pictures within the file limit',
+    'logs record every job and never the API key',
+    'a DeepSeek task waits out a refusal for sending too often and checks what went out',
+    'a long conversation goes on in a new one, with what the next round needs',
+    'a picture that cannot be uploaded stops the message, and the set of pictures stays',
+  ],
+  unit: [
+    'a unit opens beside its footage: pictures under its items, and every time written plays the video from there',
+  ],
+  library: [
+    'a collection lists its videos, follows a list and compresses its videos',
+    'the library page finds by name, and shows collections or videos alone',
+    'a video moved into a course folder and back is followed, with its summaries',
+  ],
+  settings: [
+    "the settings download AutoSlides Extractor's portable build into the data folder",
+    'settings show the version, the licence and PRIVACY.md',
+    'settings dialog saves the model through the CLI',
+    'settings close at once without changes and ask first with them',
+    'closing the window keeps the app in the tray',
+    'embedded terminal runs a command in the video folder',
+    'a site login is exported as a Netscape cookies file for yt-dlp',
+    "accounts are listed in an order of one's own, can be hidden, and take an imported cookies.txt",
+  ],
+};
+const SHARD_OF = Object.fromEntries(
+  Object.entries(SHARD_TESTS).flatMap(([shard, names]) => names.map((name) => [name, shard])),
+);
+function test(name, options, fn) {
+  if (!(name in SHARD_OF)) throw new Error(`e2e test has no shard: ${name}`);
+  if (typeof options === 'function') {
+    fn = options;
+    options = {};
+  }
+  if (SHARD !== 'all' && SHARD_OF[name] !== SHARD) return;
+  return nodeTest(name, options, fn);
+}
+test.before = (...args) => nodeTest.before(...args);
+test.after = (...args) => nodeTest.after(...args);
+test.afterEach = (...args) => nodeTest.afterEach(...args);
 
 const GUI = path.resolve(__dirname, '..');
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'va-e2e-'));
@@ -50,6 +115,19 @@ const SUMMARY = '# 测试视频\n\n## 概要\n\n一段测试视频（**P1**）�
 
 function cli(args) {
   return execFileSync('video-agent', args, { env: ENV, encoding: 'utf8', windowsHide: true });
+}
+
+// A summarized video in the workspace, for the shards that start after processing and summarizing.
+function importSummary() {
+  const file = path.join(ROOT, 'standard-summary.md');
+  fs.writeFileSync(file, SUMMARY);
+  const script = [
+    'import json, sys', 'from pathlib import Path', 'from video_agent import importer',
+    "text = Path(sys.argv[3]).read_text(encoding='utf-8')",
+    "target, _ = importer.import_summary(sys.argv[1], sys.argv[2], text, source='测试 标准')",
+    'print(json.dumps(Path(target).name))',
+  ].join('\n');
+  execFileSync(cliPython(), ['-c', script, VIDEO, WORKSPACE, file], { env: ENV, encoding: 'utf8', windowsHide: true });
 }
 
 function makeVideo() {
@@ -328,6 +406,13 @@ test.before(async () => {
   const userData = path.join(ROOT, 'gui-data');
   fs.mkdirSync(userData, { recursive: true });
   fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ workspace: WORKSPACE, videos: [VIDEO], shell: 'cmd', checkUpdates: false }));
+  // Shards after processing get the video already processed, and the library and unit shards also summarized.
+  if (SHARD === 'library' || SHARD === 'unit') {
+    cli(['process', VIDEO, '-o', WORKSPACE]);
+    importSummary();
+  } else if (SHARD === 'settings') {
+    cli(['process', VIDEO, '-o', WORKSPACE]);
+  }
   // VA_E2E_EXE=<path to Video Agent.exe> runs the same tests against a packaged build.
   const packaged = process.env.VA_E2E_EXE;
   app = await electron.launch({
@@ -339,11 +424,18 @@ test.before(async () => {
   page = await app.firstWindow();
   page.on('dialog', (dialog) => dialog.accept()); // only if one gets past answerDialogs
   await answerDialogs();
-  await page.waitForSelector('#video-list .video-item .badge:text("未处理")');
+  const badge = { library: '已总结', unit: '已总结', settings: '已处理' }[SHARD] || '未处理';
+  await page.waitForSelector(`#video-list .video-item .badge:text("${badge}")`);
   // Nothing is open at start; the tests work on the one video.
   await page.waitForSelector('.app[data-screen="library"]');
   await page.click('#video-list .video-item');
   await page.waitForSelector('#video:not([hidden])');
+  if (SHARD === 'summary') {
+    // The log test expects a processing job in this shard's window log, so process through the window here.
+    await page.click('#run-process');
+    await page.waitForSelector('#video-list .video-item .badge:text("已处理")', { state: 'attached', timeout: 60_000 });
+    await page.waitForSelector('#video-task', { state: 'hidden' });
+  }
 });
 
 // A test that fails halfway can leave a dialog open or a stub in place, which would fail every test after it.

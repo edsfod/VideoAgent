@@ -18,7 +18,7 @@ npm run screenshots -- <工作区> <视频>   # 重新生成 README 的截图
 ## 测试
 
 - 命令行：`tests/`，pytest 加 mypy；`lint-imports` 检查 `cli` 只能被入口引用、没有循环依赖、网络库只出现在 `model_api` 和 `providers`。CI 用 `pytest-xdist` 以 `-n 4` 并行跑。用真实的 FFmpeg 处理生成的短片；必剪对着本机的假服务器；有一项测试保证 `pyproject.toml`、`gui/package.json` 和 README 里的版本号一致。`scripts/verify_doc_references.py` 和 `scripts/lint_writing.py` 的规则各有测试。
-- 桌面程序：`gui/test/`，`node --test`。队列规则、更新器、纯逻辑模块的单元测试（`npm run coverage` 只跑这些并报告覆盖率），和用 Playwright 驱动真实窗口的端到端与更新测试（`npm run test:window` 跑 `gui/test/e2e.test.js`、`gui/test/update.test.js`）。先跑 `npm run typecheck`：TypeScript 借 JSDoc 检查 JavaScript，不编译。
+- 桌面程序：`gui/test/`，`node --test`。队列规则、更新器、纯逻辑模块的单元测试（`npm run coverage` 只跑这些并报告覆盖率），和用 Playwright 驱动真实窗口的端到端与更新测试（`npm run test:window` 由 `gui/scripts/window-tests.js` 并行跑 `gui/test/e2e.test.js` 的 media、summary、unit、library、settings 五个分片和 `gui/test/update.test.js`，每个分片有自己的窗口、临时目录和假服务器；`VA_E2E_SHARD` 指定分片，不设时按原顺序跑全部）。先跑 `npm run typecheck`：TypeScript 借 JSDoc 检查 JavaScript，不编译。
   - 设了 `VA_E2E_BACKGROUND`（测试会设）时，窗口开在屏幕外、没有任务栏按钮、不抢焦点，用户可以照常工作。
   - 每个测试结束都关掉打开的对话框、恢复替换掉的文件对话框，一个失败不连累后面的。
   - 端到端测试平时从源码跑；对着解包后的安装包只重跑打包会影响到的那部分和更新测试，其余用 `devTest` 声明。
@@ -34,7 +34,7 @@ npm run screenshots -- <工作区> <视频>   # 重新生成 README 的截图
 - 本机：`pre-push` 钩子（`scripts/githooks/pre-push`）只跑秒级静态检查：文档引用检查（`scripts/verify_doc_references.py`）、写法检查（`scripts/lint_writing.py`）、命令行的 ruff、格式、mypy、lint-imports，以及 GUI 的类型检查；不在 push 上跑测试和打包。推送的提交都已在远端，或工作区有未提交改动时跳过并说明。
 - GitHub（`.github/workflows/test.yml`）：按改动挑任务（路由规则在 `.github/scripts/changed_jobs.py`；`workflow_dispatch` 手动运行跑全部任务）。changes 任务在 Ubuntu 上跑文档引用检查和写法检查；cli、gui_unit、gui_window、installer 任务在 Windows 上。cli 任务跑命令行的检查（含 lint-imports）和覆盖率报告；gui_unit 跑类型检查和单测覆盖率报告（`npm run coverage`）；gui_window 跑窗口测试（`npm run test:window`，端到端与更新测试）；installer 任务（构建、PATH 选项、静默安装、更新安装）只在运行时依赖、打包、安装器、图标、更新器改了时跑。installer 任务分开缓存命令行构建（`installer-cli-v1-*`，按命令行源码、打包脚本、FFmpeg 和图标哈希）和安装包（`installer-v1-*`，另加 GUI 输入）；命令行缓存命中时跳过 PyInstaller 构建和 `setup-uv`，只改 GUI 时复用命令行构建。只有 cli 任务保存 setup-uv 缓存，gui_window 和 installer 只恢复。任务内部再按文件只跑相关的安装器测试（PATH、打包冒烟、更新安装）。GUI 单测、窗口测试、开发脚本等按改动的文件选任务；只改 dev 依赖/工具配置、文档或 CI 配置不会拉起无关任务。只改版本号的提交（`.github/scripts/version_only.py`）只跑版本号检查。main 推送时 `prune_caches` 任务保留每类依赖缓存的最新一份、命令行构建缓存和安装包缓存各最新两份，删除其余旧缓存。同一分支上被新推送取代的运行会取消，main 上以最近一次成功的运行作为比较基准，被取消的中间提交由下一次运行覆盖；每个任务都有时限。
 - git 钩子：`sh scripts/githooks/install.sh` 把 `scripts/githooks/` 下的 pre-commit（写法检查）、commit-msg（AI 署名、写法检查）和 pre-push 装进 `.git/hooks/`，见 [writing.md](writing.md)。
-- 本机跑端到端测试：在 `gui/` 下 `node --test --test-concurrency=1 test/e2e.test.js`，用临时的 APPDATA 和 `--user-data`。
+- 本机跑端到端测试：在 `gui/` 下 `node --test --test-concurrency=1 test/e2e.test.js`（或 `VA_E2E_SHARD=<分片>` 只跑一个分片），用临时的 APPDATA 和 `--user-data`。
 
 ## 构建
 

@@ -47,6 +47,11 @@ subprocess.run(
     f'{ROOT / "src" / "video_agent" / "prompts"}{os.pathsep}video_agent/prompts',
     '--exclude-module',
     'imageio_ffmpeg',  # its ffmpeg.exe is a GPL build; media.tool finds the LGPL one under ffmpeg/
+    *[
+      module
+      for name in ('setuptools', 'pkg_resources', 'wheel', 'pip', 'tkinter', '_tkinter', 'distutils')
+      for module in ('--exclude-module', name)
+    ],
     '--add-binary',
     f'{FFMPEG / "bin" / "ffmpeg.exe"}{os.pathsep}ffmpeg',
     '--add-binary',

@@ -125,7 +125,7 @@ def classify(file, base, head, pyproject_runtime):
     if file == 'gui/test/installer-path.test.js':
       return 'installer path test: installer path test', (False, False, False, True, True, False, False)
     return 'installer update test: installer update test', (False, False, False, True, False, False, True)
-  if file in ('gui/test/e2e.test.js', 'gui/test/update.test.js'):
+  if file in ('gui/test/e2e.test.js', 'gui/test/update.test.js', 'gui/scripts/window-tests.js'):
     return 'window tests: gui_window', (False, False, True, False, False, False, False)
   if file.startswith('gui/test/'):
     return 'GUI unit tests: gui_unit', (False, True, False, False, False, False, False)

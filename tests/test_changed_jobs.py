@@ -211,6 +211,9 @@ def test_gui_test_and_script_files_run_their_own_job(tmp_path):
   commit(tmp_path, {'gui/scripts/screenshots.js': '// screenshot helper\n'})
   assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=false installer=false'
   base = git(tmp_path, 'rev-parse', 'HEAD').strip()
+  commit(tmp_path, {'gui/scripts/window-tests.js': '// window test runner\n'})
+  assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=false gui_window=true installer=false'
+  base = git(tmp_path, 'rev-parse', 'HEAD').strip()
   commit(tmp_path, {'gui/scripts/sign-update.js': '// sign helper\n'})
   assert jobs(tmp_path, base) == 'jobs: cli=false gui_unit=true gui_window=false installer=false'
 
