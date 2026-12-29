@@ -107,9 +107,23 @@ function fakeModel() {
     request.setEncoding('utf8');
     request.on('data', (chunk) => (body += chunk));
     request.on('end', () => {
-      requests.push(JSON.parse(body));
-      response.setHeader('Content-Type', 'application/json');
-      response.end(JSON.stringify(reply(requests.at(-1))));
+      const asked = JSON.parse(body);
+      requests.push(asked);
+      const message = reply(asked).choices[0].message;
+      if (!asked.stream) {
+        response.setHeader('Content-Type', 'application/json');
+        return response.end(JSON.stringify({ choices: [{ message }] }));
+      }
+      const chunks = [];
+      if (message.content !== null) {
+        chunks.push({ choices: [{ index: 0, delta: { role: 'assistant', content: message.content }, finish_reason: null }] });
+      }
+      if (message.tool_calls) {
+        chunks.push({ choices: [{ index: 0, delta: { role: 'assistant', content: null, tool_calls: message.tool_calls.map((call, index) => ({ index, ...call })) }, finish_reason: null }] });
+      }
+      chunks.push({ choices: [{ index: 0, delta: {}, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] });
+      response.setHeader('Content-Type', 'text/event-stream');
+      response.end(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n');
     });
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, requests })));
