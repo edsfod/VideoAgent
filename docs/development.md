@@ -17,7 +17,7 @@ npm run screenshots -- <工作区> <视频>   # 重新生成 README 的截图
 ## 测试
 
 - 命令行：`tests/`，pytest 加 mypy；`lint-imports` 检查 `cli` 只能被入口引用、没有循环依赖、网络库只出现在 `model_api` 和 `providers`。用真实的 FFmpeg 处理生成的短片；必剪对着本机的假服务器；有一项测试保证 `pyproject.toml`、`gui/package.json` 和 README 里的版本号一致。`scripts/verify_doc_references.py` 和 `scripts/lint_writing.py` 的规则各有测试。
-- 桌面程序：`gui/test/`，`node --test`。队列规则、更新器、纯逻辑模块的单元测试（`npm run coverage` 只跑这些并报告覆盖率），和用 Playwright 驱动真实窗口的端到端测试（`gui/test/e2e.test.js`）。先跑 `npm run typecheck`：TypeScript 借 JSDoc 检查 JavaScript，不编译。
+- 桌面程序：`gui/test/`，`node --test`。队列规则、更新器、纯逻辑模块的单元测试（`npm run coverage` 只跑这些并报告覆盖率），和用 Playwright 驱动真实窗口的端到端与更新测试（`npm run test:window` 跑 `gui/test/e2e.test.js`、`gui/test/update.test.js`）。先跑 `npm run typecheck`：TypeScript 借 JSDoc 检查 JavaScript，不编译。
   - 设了 `VA_E2E_BACKGROUND`（测试会设）时，窗口开在屏幕外、没有任务栏按钮、不抢焦点，用户可以照常工作。
   - 每个测试结束都关掉打开的对话框、恢复替换掉的文件对话框，一个失败不连累后面的。
   - 端到端测试平时从源码跑；对着解包后的安装包只重跑打包会影响到的那部分和更新测试，其余用 `devTest` 声明。
