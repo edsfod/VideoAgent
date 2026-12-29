@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from video_agent import cli, quota, staged, staged_agy, summary_data, versions
+from video_agent import cli, model_api, quota, staged, staged_agy, staged_api, summary_data, versions
 from video_agent.evidence import SUMMARY_NAME
 from video_agent.processor import process_video
 
@@ -597,6 +597,52 @@ def test_one_conversation_writes_the_whole_summary_and_is_checked_like_the_stage
   (run.dir / 'imported').unlink()
   assert staged.Run(video, workspace, status=lambda message: None, channel=channel).dir != run.dir
   assert staged.Run(video, workspace, one=True, status=lambda message: None, channel=channel).dir == run.dir
+
+
+def test_api_review_uses_the_original_conversation_and_resumes_after_review(processed, monkeypatch):
+  channel = staged_api.Channel({'provider': 'openai', 'model': 'm'}, 'test')
+  replies = []
+
+  def send(http, config, key, system, messages, tools, **options):
+    prompt = messages[-1]['content'][0]['text']
+    if not replies:
+      first = OneChannel().turn(prompt, None, None)['response']
+      text = first.replace('## 需确认\n无', '## 需确认\n- `00:00:01` 博主姓名不详')
+    else:
+      assert len(replies) == 1 and messages[-2] == replies[0]
+      assert '博主姓名不详' in prompt and SAYS['00:00:00'] in prompt
+      text = '## 需确认\n- `00:00:05` 竖条由亮到暗还是由暗到亮，影响排列顺序。'
+    replies.append({'role': 'assistant', 'content': text})
+    usage = dict.fromkeys(('input', 'cache_read', 'output', 'thinking'), 0)
+    return model_api.Reply(text, [], replies[-1], usage, False)
+
+  monkeypatch.setattr(channel.provider, 'send', send)
+  run = staged.Run(*processed, one=True, channel=channel)
+  target = run.go()
+  assert versions.data_of(target)['unsure'] == ['`00:00:05` 竖条由亮到暗还是由暗到亮，影响排列顺序。']
+  assert run.total()['calls'] == 2
+  # Resume after the reviewed list was saved but before the import was marked complete.
+  (run.dir / 'imported').unlink()
+  resumed = staged.Run(*processed, one=True, channel=channel)
+  assert resumed.dir == run.dir
+  resumed.go()
+  assert len(replies) == 2
+
+
+def test_staged_reviews_unit_doubts_in_m3_without_an_extra_turn(processed):
+  class WithDoubt(Channel):
+    def turn(self, prompt, workspace, log, **kwargs):
+      found = super().turn(prompt, workspace, log, **kwargs)
+      if log.stem == 'W-U000000':
+        found['response'] = found['response'].replace('## 需确认\n无', '## 需确认\n- `00:00:01` 博主姓名不详')
+      if log.stem == 'M3':
+        assert '博主姓名不详' in prompt and '逐项复核' in prompt
+      return found
+
+  run = staged.Run(*processed, channel=WithDoubt())
+  assert versions.data_of(run.go())['unsure'] == []
+  assert set(run.record['turns']) == {'M1', 'W-U000000', 'W-U000004', 'M3', 'M3-fix'}
+  assert run.total()['calls'] == 5
 
 
 def test_the_length_suggests_a_way_and_the_command_only_says_so(processed, monkeypatch):

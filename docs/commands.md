@@ -190,7 +190,7 @@ video-agent summarize VIDEO --import FILE|- [--chat] [--source S] [--note N] [--
 | `--model NAME` | 经 agy 是 `gemini-4-hydrogen-high`，经模型 API 是 `config` 设的，经其他命令行是它自己的默认模型 | 主对话和单元第一稿的模型；经模型 API 时必须能看图、支持工具调用 |
 | `--fix-model NAME` | 经 agy 是 `gemini-4-hydrogen-medium`，经其他通道是同一个模型 | 单元修改轮的模型 |
 | `--restart` | 关 | 不接着上次没跑完的，另开一次 |
-| `--one-conversation` | 关 | 一个对话写完整篇（分单元、各单元、全局一次交出），检查和修改照旧，给短视频用。没跑完的运行按开始时的方式接着跑。视频 20 分钟以内而没加它、或更长却加了它时，进度里提一句，照样按参数跑 |
+| `--one-conversation` | 关 | 一个对话写完整篇（分单元、各单元、全局一次交出初稿），给短视频用。正文检查和修改后，有「需确认」候选项才多一轮复核。没跑完的运行按开始时的方式接着跑。视频 20 分钟以内而没加它、或更长却加了它时，进度里提一句，照样按参数跑 |
 | `--provider` | 用 `config` 设的（起初是 `anthropic`） | `anthropic` 用 Messages API；`openai` 用任何 OpenAI 兼容的 Chat Completions API；`deepseek` 是 DeepSeek 的 OpenAI 兼容接口，默认模型 `deepseek-flash`（能看图、调工具） |
 | `--base-url URL` | 用 `config` 设的，否则服务商的官方地址 | 例如 Ollama 的 `http://127.0.0.1:11434/v1` |
 | `--effort LEVEL` | 不传 | 模型想多深。`api`：`low`、`medium`、`high`（见 `models`）；`claude`、`codex`、`pi`、`grok`、`hermes`：各自命令行认的档位；`agy` 的档位写在模型名里 |
@@ -292,7 +292,9 @@ video-agent pictures VIDEO [-o WORKSPACE] [--use SET] [--drop PATH... | --restor
 video-agent pack VIDEO [-o WORKSPACE] [--zip FILE | --folder PARENT [--max-files N]] [--new-chat] [--restart]
 ```
 
-第一条消息是整个任务：规则、画面清单和字幕，要它分单元、写各单元和全局的部分。把回答用 `summarize --import - --chat` 交回：程序检查，有要改的地方就停在下一条消息上（导入说 `pack the next message with: …`），再运行 `pack` 拿到它，发回同一个对话；检查都通过就存成总结，来源记为 `网页 AI 一个对话`（`--source` 给的名字加「一个对话」），备注写来回了几轮。没跑完的运行接着跑，`--restart` 另开一次。
+第一条消息是整个任务：规则、画面清单和字幕，要它分单元、写各单元和全局的部分。把回答用 `summarize --import - --chat` 交回：程序检查，有要改的地方或要复核的「需确认」条目就停在下一条消息上（导入说 `pack the next message with: …`），再运行 `pack` 拿到它，发回同一个对话；检查都通过就存成总结，来源记为 `网页 AI 一个对话`（`--source` 给的名字加「一个对话」），备注写来回了几轮。没跑完的运行接着跑，`--restart` 另开一次。
+
+复核时只交回 `## 需确认` 这一节，每项一行，格式为「- `HH:MM:SS` 疑问及其对正文的影响」。没有剩下的疑问时，在标题下一行写「无」。格式错误时重新运行 `pack` 取回复核消息，不必从头再写。
 
 不加选项时把消息打印出来，不带图。`--zip` 把消息（`提示词.md`）和图打进一个 zip；`--folder` 在 PARENT 里新建一个文件夹放消息和图，给不收 zip、有文件数上限的网页 AI，`--max-files` 是连消息在内的文件数，先放总图，再放单张图，放不下的单张图在消息里写成没有附上。消息里的图写成附上的文件名（序号加原名），不写本机路径。`--new-chat` 给一个什么都没看过的新对话：前面的消息和回答依次放在前面，最后是这一条。
 

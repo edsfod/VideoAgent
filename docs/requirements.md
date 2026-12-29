@@ -141,7 +141,7 @@
 
 - **服务于**：G1、G2、S1、S3
 - **规格**：
-  - 两种写法：分单元写（主对话分单元，几个对话同时写单元，最后主对话写全局的部分），一个对话写完（分单元、写单元、写全局在一个对话里一次交出）。两种都由程序检查，把问题发回原对话改。
+  - 两种写法：分单元写（主对话分单元，几个对话同时写单元，最后主对话写全局的部分），一个对话写完（分单元、写单元、写全局在一个对话里一次交出）。两种都由程序检查，把问题发回原对话改。分单元写时在统稿时复核「需确认」。一个对话写完时，若初稿的全局清单或修改后的单元里有疑问，成稿前在原对话多复核一轮。
   - 能开几个对话的通道两种写法都能选，程序按视频时长建议用哪种，不强制：15 分钟左右算短，30 分钟左右算长；每个长度都给建议，分界取 20 分钟（[staged-design.md](staged-design.md)「按时长建议写法」）。
   - 通道：
     - Antigravity 命令行 `agy`（[ADR-0010](adr/0010-staged-channels.md)）：两种写法；
@@ -153,6 +153,8 @@
 - **验收**：
   - `test_a_whole_run_writes_short_neighbours_in_one_conversation_and_saves_the_tokens` 通过；
   - `test_one_conversation_writes_the_whole_summary_and_is_checked_like_the_staged_run` 通过；
+  - `test_review_after_unit_fixes_replaces_only_the_final_list` 通过；
+  - `test_api_review_uses_the_original_conversation_and_resumes_after_review` 和 `test_staged_reviews_unit_doubts_in_m3_without_an_extra_turn` 通过；
   - `test_the_length_suggests_a_way_and_the_command_only_says_so` 通过；
   - `test_none_of_the_command_lines_is_left_a_shell_or_a_way_to_write` 通过；
   - 实机：总结页选「程序自动写」和 Antigravity（agy），「写法」默认写着按时长建议的那种；选了别的写法以后，换视频仍用选的写法。

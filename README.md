@@ -49,7 +49,7 @@ QQ 群：1132547729，用 QQ 扫码也可以加入。问题和建议也可以提
   - **其他命令行**：装了 Claude Code、Codex、pi、Grok、Hermes 或 DeepSeek Harness 时可选，用各自的登录和额度；程序只让它们看图，不让它们运行命令、写文件。
   - **模型 API**：Anthropic、DeepSeek，或 OpenAI 兼容接口（例如 ModelScope、本地 Ollama），模型要能看图、调工具。
   - 以上几种可以分单元写（几个对话同时写，长视频后半段也写得细），或一个对话写完（给短视频用，用量少）。
-  - **自己交给网页 AI**：什么都不用装。把消息复制或连画面导出成文件夹，交给任意聊天网页，把回答粘贴回来；程序查出要改的地方就给出下一条消息。
+  - **自己交给网页 AI**：什么都不用装。把消息复制或连画面导出成文件夹，交给任意聊天网页，把回答粘贴回来；需要修改正文或复核「需确认」清单时，把下一条消息发回同一个对话。
   - **DeepSeek 网页版**（试验特性，默认关闭，在设置的「可选特性」里打开）：在程序的窗口里自动跑完几轮，第一次在里面登录。
 - **总结的写法**：每一点附时间点；画面上的文字、表格、图表读进总结；分得清哪些是视频说的、视频引用别人的、总结者加的；拿不准的标「需确认」。
 - **版本**：重新总结不覆盖原来的，每一版都留着，由你决定用哪一版。
@@ -63,7 +63,7 @@ QQ 群：1132547729，用 QQ 扫码也可以加入。问题和建议也可以提
 **只装命令行工具**：先装 [uv](https://docs.astral.sh/uv/)（`winget install astral-sh.uv`），再运行
 
 ```powershell
-uv tool install https://github.com/edsfod/VideoAgent/releases/download/v2.6.2/video_agent-2.6.2-py3-none-any.whl
+uv tool install https://github.com/edsfod/VideoAgent/releases/download/v2.6.3/video_agent-2.6.3-py3-none-any.whl
 ```
 
 FFmpeg 和 yt-dlp 会作为依赖一起装上，不需要 git。电脑上已经有的 ffmpeg、ffprobe、yt-dlp（包括 [Media Downloader](https://github.com/mhogomchungu/media-downloader) 自带的 yt-dlp）会优先使用。

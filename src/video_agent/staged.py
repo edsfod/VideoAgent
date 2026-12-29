@@ -235,8 +235,11 @@ def merge(text, patch):
       text = text.rstrip() + '\n\n## 画面\n'
     text = replace_section(text, '画面', '\n'.join(line for _, line in shown))
   for name in ('事项', '预设', '需确认', '归属意见', '边界', '补截'):
-    if (replaced := section(patch, name)) is not None and section(text, name) is not None:
-      text = replace_section(text, name, replaced)
+    if (replaced := section(patch, name)) is not None:
+      if section(text, name) is not None:
+        text = replace_section(text, name, replaced)
+      elif name == '需确认' and items(replaced):
+        text = f'{text.rstrip()}\n\n## 需确认\n{replaced}\n'
   return text, len(new)
 
 
@@ -337,6 +340,7 @@ STEPS = {
   'M3': '写主线、概要这些全局部分',
   'M3-fix': '改主线和归属',
   'ONE': '一个对话写整篇',
+  'ONE-review': '复核需确认的条目',
 }
 
 
@@ -721,10 +725,10 @@ class Run:
       if found := self.turn('M3', prompt, self.main_conversation()):
         write(self.dir / 'global.md', found['response'])
     whole = read(self.dir / 'global.md')
-    if whole is None or self.record.get('global_fixed'):
+    if whole is None:
       return
     problems = self.whole_problems(writing, whole)
-    if problems:
+    if problems and not self.record.get('global_fixed'):
       found = self.turn(
         'M3-fix', prompts.M3FIX.format(problems='\n'.join(f'- {p}' for p in problems)), self.main_conversation()
       )
@@ -741,6 +745,31 @@ class Run:
       write(self.dir / 'global.md', whole)
       self.record['global_fixed'] = True
       self.save()
+    # M3 already reviews the revised units. ONE wrote its global list before any unit was checked.
+    if self.record['mode'] == 'one' and not self.record.get('unsure_reviewed'):
+      previous = section(whole, '需确认')
+      if items(previous) or any(items(section(draft, '需确认')) for draft in drafts.values()):
+        self.review_unsure(whole, previous, parts)
+
+  def review_unsure(self, whole, previous, parts):
+    """Replace only the final list. A missing or unreadable answer must not silently clear it."""
+    key = 'ONE-review'
+    prompt = prompts.REVIEW_UNSURE.format(previous=previous or '无', units='\n\n'.join(parts))
+    found = self.turn(key, prompt, self.main_conversation())
+    body = section(found['response'], '需确认') if found else None
+    lines = [line.strip() for line in (body or '').splitlines() if line.strip()]
+    if body not in ('无', '无。', '- 无', '- 无。') and (
+      not lines or not all(re.fullmatch(r'[-*]\s+`?\d{1,2}:[0-5]\d:[0-5]\d`?\s+\S.*', line) for line in lines)
+    ):
+      self.reject_fix(key)
+      raise StagedError('复核回答应在「## 需确认」下写带时间的列表或「无」；再运行同一条命令接着复核')
+    if previous is None:
+      whole = f'{whole.rstrip()}\n\n## 需确认\n{body}\n'
+    else:
+      whole = replace_section(whole, '需确认', body)
+    write(self.dir / 'global.md', whole)
+    self.record['unsure_reviewed'] = True
+    self.save()
 
   def whole_problems(self, writing, whole):
     problems, _ = summary_data.whole_problems(

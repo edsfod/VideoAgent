@@ -121,6 +121,42 @@ def test_a_chat_ai_writes_in_one_conversation_and_is_answered_with_what_the_chec
   assert message_number() is None
 
 
+@pytest.mark.parametrize('reviewed', ['无', '- `00:00:05` 仍听不清是允许还是禁止，影响图表结论。'])
+def test_review_after_unit_fixes_replaces_only_the_final_list(processed, monkeypatch, capsys, reviewed):
+  video, workspace = processed
+  pack = ['pack', str(video), '-o', str(workspace)]
+  assert cli.main(pack) == 0
+  whole = reply(waiting(video, workspace)['prompt'])
+  unit = re.search(r'===== U000004 =====\n(.*?)(?=={5} 全局)', whole, re.DOTALL)[1]
+  first = whole.replace(unit, '\n').replace('## 需确认\n无', '## 需确认\n- `00:00:01` 博主姓名不详')
+  assert import_reply(monkeypatch, video, workspace, first) == 0
+  assert waiting(video, workspace)['key'] == 'W-U000004-fix1'
+  assert import_reply(monkeypatch, video, workspace, unit + '\n## 需确认\n- `00:00:05` 图表有歧义') == 0
+  review = waiting(video, workspace)
+  assert review['key'] == 'ONE-review'
+  assert '博主姓名不详' in review['prompt'] and '图表有歧义' in review['prompt']
+  assert 'S0** `事实` `00:00:05`' in review['prompt']
+
+  # A bad reply must neither clear the list nor be replayed when the user packs again.
+  with pytest.raises(SystemExit):
+    import_reply(monkeypatch, video, workspace, '## 需确认\n说不准')
+  assert cli.main(pack) == 0
+  assert waiting(video, workspace) == review
+  capsys.readouterr()
+  assert import_reply(monkeypatch, video, workspace, f'## 需确认\n{reviewed}\n\n## 概要\n不要覆盖') == 0
+  text = Path(capsys.readouterr().out.strip().splitlines()[-1]).read_text(encoding='utf-8')
+  assert '不要覆盖' not in text and '博主姓名不详' not in text and '图表有歧义' not in text
+  assert f'需确认 {int(reviewed != "无")} 处' in text
+  assert reviewed in staged.section(text, '需确认')
+  assert waiting(video, workspace) is None
+
+
+def test_a_fix_can_add_the_first_doubt_to_a_unit_without_a_list():
+  draft = '## 正文\n- **S0** `事实` `00:00:01` 正文\n'
+  merged, _ = staged.merge(draft, '## 需确认\n- `00:00:01` 允许还是禁止')
+  assert staged.section(merged, '需确认') == '- `00:00:01` 允许还是禁止'
+
+
 def test_pack_zips_the_message_with_every_picture_and_prints_it_without(processed, tmp_path, capsys):
   video, workspace = processed
   assert cli.main(['pack', str(video), '-o', str(workspace)]) == 0
