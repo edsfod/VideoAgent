@@ -21,6 +21,7 @@
 - 只用 LGPL 构建里有的功能：找屏幕页用 `freezedetect`；给 AutoSlides Extractor 的裁剪视频用 FFmpeg 自己的 MPEG-4 编码器（`-q:v 2`）。
 - CI（`.github/actions/ffmpeg`，`test.yml` 和 `release.yml` 共用）：以 `packaging/ffmpeg/build.sh` 去掉注释和空行后的 SHA-256 为键（`packaging/ffmpeg/fetch.sh --hash`）。`build/ffmpeg/BUILD-HASH` 记着编出这份 FFmpeg 的哈希，和当前 `build.sh` 对不上的不用。先从 Actions 缓存恢复（分支和标签读得到 main 的缓存）；缓存未命中（main 还没有这个键，或 7 天没被读过而过期）时，从 GitHub 发布页下载对应哈希的预编译包（`ffmpeg-lgpl-<hash>.tar.gz`）并校验压缩包 SHA-256、三个源码包 SHA-256、许可证文件、LGPL 声明及所需的滤镜、解码器和编码器；只有 `build.sh` 的版本或编译命令真正改动时才在 MSYS2 里重新编译，之后换上新的预编译包。重新编译时，编好的 dav1d、SVT-AV1 以 `build.sh` 里 `deps_key` 的值为键单独缓存（`ffmpeg-deps-`：它们的编译命令、版本和 GCC 主版本号），键没变就不重编，GCC 小版本升级也不重编；FFmpeg 经过 ccache，它的文件夹也存在 Actions 缓存里（`ffmpeg-ccache-`，编译失败也存）：编译器没变时只重编改到的部分；MSYS2 每次装的是最新的 GCC，隔几个月再编时 FFmpeg 多半全部重编，ccache 主要省的是几天内连着改 `build.sh` 的那几次（[development.md](development.md)「构建」）。cli、gui_window、installer 任务也用同一份，所以窗口测试跑在安装包带的 FFmpeg 上；gui_unit 的单测不调用 FFmpeg。
 - 冻结时去掉 imageio-ffmpeg，把 `build/ffmpeg/bin` 放进命令行的 `ffmpeg/`；`media.tool` 先找 `PATH`，再找这份，pip 和 uv 安装的再找 imageio-ffmpeg 的。冻结后在 `PATH` 只剩 `System32` 的情况下处理并打包一段生成的视频，缺滤镜就在构建时失败，不留给用户。
+- 冻结时排除 `setuptools`、`pkg_resources`、`wheel`、`pip`、`tkinter`、`_tkinter` 和 `distutils`：命令行运行用不到它们，PyInstaller 少做一批模块和 hook 的分析，实测同样条件冻结从 31.1 秒降到 23.7 秒，文件夹小约 1.6 MB；冻结后的自检照常通过。
 - 每次发布附上 FFmpeg、dav1d、SVT-AV1 的源码包和 `FFmpeg-BUILD.txt`（版本、校验和、配置命令）。
 
 ## 四、许可和隐私
