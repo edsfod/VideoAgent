@@ -48,8 +48,8 @@ const drawn = async (/** @type {() => Element | null | undefined} */ find) => {
   return /** @type {HTMLElement | undefined} */ (find() || undefined);
 };
 
-// What `--screenshot` shows (window.js): a tab of a video; 'summary' at its outline, 'unit' with the first unit open and
-// one of its pictures beside the items.
+// What `--screenshot` shows (window.js): a tab of a video; 'summary' at its outline, 'unit' with the first unit open
+// and its footage beside the items.
 window.__screenshot = async ({ select: index, tab }) => {
   await ready;
   if (index !== undefined && state.videos[Number(index)]) await select(state.videos[Number(index)].path);
@@ -61,7 +61,7 @@ window.__screenshot = async ({ select: index, tab }) => {
     const outline = () => document.querySelector('#summary ul.outline .unit-link');
     if (tab === 'unit') {
       (await drawn(outline))?.click();
-      (await drawn(() => document.querySelectorAll('#unit-dialog .thumb-image')[1]))?.click();
+      (await drawn(() => document.querySelector('#unit-dialog[open] .stage-open')))?.click();
     }
     // the outline's switch, just above it
     if (tab === 'summary' && (await drawn(outline))) document.querySelector('#summary [data-toc$="提纲"]')?.previousElementSibling?.scrollIntoView();

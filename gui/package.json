@@ -88,7 +88,7 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
-      "artifactName": "Video-Agent-Setup-${version}.exe",
+      "artifactName": "VideoAgent-Setup-${version}.exe",
       "license": "../build/PRIVACY.txt",
       "include": "installer/installer.nsh"
     },
@@ -98,7 +98,7 @@
       {
         "provider": "github",
         "owner": "edsfod",
-        "repo": "video-agent",
+        "repo": "VideoAgent",
         "releaseType": "release"
       }
     ],

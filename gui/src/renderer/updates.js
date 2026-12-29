@@ -2,7 +2,7 @@
 
 import { $, markdown, state } from './state.js';
 
-export const SOURCE_PAGE = 'https://github.com/edsfod/video-agent';
+export const SOURCE_PAGE = 'https://github.com/edsfod/VideoAgent';
 const RELEASES_PAGE = `${SOURCE_PAGE}/releases`;
 const megabytes = (bytes) => (bytes / 1048576).toFixed(1);
 

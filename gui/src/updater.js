@@ -13,7 +13,7 @@ const semver = require('semver'); // electron-updater's own dependency
 const signature = require('./update-signature');
 const updatePlan = require('./update-plan');
 
-const REPO = 'edsfod/video-agent';
+const REPO = 'edsfod/VideoAgent';
 const RELEASES = `https://github.com/${REPO}/releases`;
 // Third-party GitHub download proxies, used only after github.com and the API fail. They are not trusted: whatever
 // they serve must match the signed latest.yml. A mirror set in the settings comes first; gh-proxy.com was the faster

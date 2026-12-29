@@ -100,8 +100,8 @@ fi
 name="ffmpeg-lgpl-$hash.tar.gz"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-url="https://github.com/edsfod/video-agent/releases/download/$PREBUILT_TAG/$name"
-if command -v gh >/dev/null 2>&1 && gh release download "$PREBUILT_TAG" -R edsfod/video-agent -p "$name" -D "$tmp" 2>/dev/null; then
+url="https://github.com/edsfod/VideoAgent/releases/download/$PREBUILT_TAG/$name"
+if command -v gh >/dev/null 2>&1 && gh release download "$PREBUILT_TAG" -R edsfod/VideoAgent -p "$name" -D "$tmp" 2>/dev/null; then
   :
 else
   curl -sSfL --retry 3 "$url" -o "$tmp/$name"

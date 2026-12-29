@@ -13,20 +13,20 @@
 
 ## 交流群
 
-QQ 群：1132547729，用 QQ 扫码也可以加入。问题和建议也可以提 [issue](https://github.com/edsfod/video-agent/issues)。
+QQ 群：1132547729，用 QQ 扫码也可以加入。问题和建议也可以提 [issue](https://github.com/edsfod/VideoAgent/issues)。
 
 <p align="center">
-  <img src="docs/images/qq-group.webp" width="240" alt="VideoAgent QQ 群二维码，群号 1132547729" />
+  <img src="docs/images/qq-group.webp" width="240" alt="Video Agent QQ 群二维码，群号 1132547729" />
 </p>
 
 ## 简介
 
 <p align="center">
-  <img src="docs/images/summary-split.webp" width="90%" alt="总结页的要点提纲：按主线分组列出各单元，每条带时间点，右边是总结的目录；左边浅色，右边深色" />
+  <img src="docs/images/summary-split.webp" width="90%" alt="总结页：上方切换要点提纲和论证提纲，按主线分组列出各单元，每条带时间点，右边是总结的目录；左边浅色，右边深色" />
 </p>
 
 <p align="center">
-  <img src="docs/images/unit-split.webp" width="90%" alt="单元窗口：这个单元的条目和配图，点开的画面和视频片段在旁边或上方；左边浅色，右边深色" />
+  <img src="docs/images/unit-split.webp" width="90%" alt="单元窗口：上面是视频画面栏，下面是这个单元的条目，画面小图排在条目旁边；左边浅色，右边深色" />
 </p>
 
 看一个视频（课堂录像、讲座、访谈、教程、新闻）很费时间，看完也记不住。Video Agent 把视频变成一份能代替看视频的笔记：视频讲了什么、要照办的事、日后能用上的内容，每一点都能回到视频的时间点，画面上的内容也写在里面。
@@ -41,16 +41,16 @@ QQ 群：1132547729，用 QQ 扫码也可以加入。问题和建议也可以提
 ## 能做什么
 
 - **任何来源的视频**：本地文件直接用；粘贴链接时用 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 下载。桌面程序下载或添加后默认自动处理。
-- **字幕**：先用视频自带的、旁边的或下载时网站给的字幕；都没有时可以用必剪（B 站的语音识别）转录，音频要你同意才上传。听错的名字和术语可以改正，原字幕不动。
+- **字幕**：先用视频自带的、旁边的或下载时网站给的字幕；都没有时可以用必剪（B 站的语音识别）转录，会上传音轨，本地添加的视频会先问你。听错的名字和术语可以改正，原字幕不动。
 - **屏幕页和画面**：认出画面里哪块是屏幕、哪块是摄像头，用原始分辨率截下屏幕上出现过的每一页，同一页逐步出现的几步合成一页；其余画面按间隔和场景变化抽取，写总结时还能按时间补截。装了 [AutoSlides Extractor](https://github.com/bit-admin/AutoSlides-Extractor) 时由它找屏幕页。也可以导入一个放着课件图片的文件夹代替截图。
-- **按单元组织的总结**：讲者围绕一点连续讲的一段是一个单元。总结页上有要点提纲和论证提纲两种看法，点一个单元打开它的全部条目，条目下有画面小图，写出来的时间点一点就从那一刻播放视频。程序查出漏写的讲话、画面编号和链接的问题，发回给模型改。
+- **按单元组织的总结**：讲者围绕一点连续讲的一段是一个单元。总结页上有要点提纲和论证提纲两种看法，点一个单元打开它的全部条目；条目把画面上的内容和讲者的讲解写在一起，画面小图排在条目旁边，点开看大图，写出来的时间点一点就从那一刻播放视频。程序按时间把画面配到条目上，模型只排除重复、无关素材和空屏；须知分成六类，一件事一行。程序查出漏写的讲话、画面编号和链接的问题，发回给模型改。
 - **几种写总结的方式**，写出来的结构相同：
   - **Antigravity 命令行（agy）**：装了它（`winget install Google.AntigravityCLI`）时可选。
   - **其他命令行**：装了 Claude Code、Codex、pi、Grok、Hermes 或 DeepSeek Harness 时可选，用各自的登录和额度；程序只让它们看图，不让它们运行命令、写文件。
   - **模型 API**：Anthropic、DeepSeek，或 OpenAI 兼容接口（例如 ModelScope、本地 Ollama），模型要能看图、调工具。
   - 以上几种可以分单元写（几个对话同时写，长视频后半段也写得细），或一个对话写完（给短视频用，用量少）。
   - **自己交给网页 AI**：什么都不用装。把消息复制或连画面导出成文件夹，交给任意聊天网页，把回答粘贴回来；程序查出要改的地方就给出下一条消息。
-  - **DeepSeek 网页版**（试验特性，默认关闭，在设置的「总结」里打开）：在程序的窗口里自动跑完几轮，第一次在里面登录。
+  - **DeepSeek 网页版**（试验特性，默认关闭，在设置的「可选特性」里打开）：在程序的窗口里自动跑完几轮，第一次在里面登录。
 - **总结的写法**：每一点附时间点；画面上的文字、表格、图表读进总结；分得清哪些是视频说的、视频引用别人的、总结者加的；拿不准的标「需确认」。
 - **版本**：重新总结不覆盖原来的，每一版都留着，由你决定用哪一版。
 - **合集**：一门课、一个系列或一个播放列表编成合集，各集共用术语改正、一起处理和总结；合集可以跟着播放列表收新视频。
@@ -58,12 +58,12 @@ QQ 群：1132547729，用 QQ 扫码也可以加入。问题和建议也可以提
 
 ## 安装
 
-**桌面程序**（推荐）：从 [Releases](https://github.com/edsfod/video-agent/releases) 下载 `Video-Agent-Setup-<版本>.exe` 安装，不用另装任何东西，安装时也不需要联网：Python、FFmpeg、yt-dlp 和命令行工具都在安装包里。安装时会创建桌面和开始菜单快捷方式，并把命令行工具加进 PATH，新开的终端里就能用 `video-agent`。
+**桌面程序**（推荐）：从 [Releases](https://github.com/edsfod/VideoAgent/releases) 下载 `VideoAgent-Setup-<版本>.exe` 安装，不用另装任何东西，安装时也不需要联网：Python、FFmpeg、yt-dlp 和命令行工具都在安装包里。安装时会创建桌面和开始菜单快捷方式，并把命令行工具加进 PATH，新开的终端里就能用 `video-agent`。
 
 **只装命令行工具**：先装 [uv](https://docs.astral.sh/uv/)（`winget install astral-sh.uv`），再运行
 
 ```powershell
-uv tool install https://github.com/edsfod/video-agent/releases/download/v2.6.0/video_agent-2.6.0-py3-none-any.whl
+uv tool install https://github.com/edsfod/VideoAgent/releases/download/v2.6.0/video_agent-2.6.0-py3-none-any.whl
 ```
 
 FFmpeg 和 yt-dlp 会作为依赖一起装上，不需要 git。电脑上已经有的 ffmpeg、ffprobe、yt-dlp（包括 [Media Downloader](https://github.com/mhogomchungu/media-downloader) 自带的 yt-dlp）会优先使用。
@@ -73,21 +73,21 @@ AutoSlides Extractor 要另外安装，或在桌面程序的设置里下载免�
 ## 桌面程序
 
 <p align="center">
-  <img src="docs/images/process-split.webp" width="90%" alt="处理页：最上面是视频的现状，下面是抽帧间隔、是否用必剪转录、是否用 AutoSlides Extractor 找屏幕页；左边浅色，右边深色" />
+  <img src="docs/images/process-split.webp" width="90%" alt="处理页：上面是视频的时长、字幕、布局、屏幕页、画面数量和总结状态，下面是抽帧间隔、画面上限、必剪转录和 AutoSlides Extractor，底部是画面布局；左边浅色，右边深色" />
 </p>
 
-添加本地视频（也可以拖进窗口），或在左上角粘贴链接下载。下载 B 站视频前，先在「设置 → 账号」里登录一次哔哩哔哩，字幕（包括 AI 字幕）会一起下载；抖音要在那里打开一次网页（不用登录）；YouTube 一般不用登录，遇到年龄限制或「确认你不是机器人」时再登录。
+添加本地视频（也可以拖进窗口），或在左上角粘贴链接下载。下载 B 站视频前，先在「设置 → 账号」里登录一次哔哩哔哩，字幕（包括 AI 字幕）会一起下载；抖音要在那里打开一次网页（不用登录）；YouTube 一般不用登录，遇到年龄限制、会员视频或「确认你不是机器人」时再登录。
 
 每个视频有五页：
 
-- **处理**：开始处理；画面布局认错时，在 `layout.jpg` 上拖出屏幕区域重新处理。
-- **画面**：列出屏幕页和代表画面，可以按时间补截，手动去掉或放回某张图。
+- **处理**：开始处理；画面布局认错时，在处理页的布局图上拖出屏幕区域重新处理。
+- **画面**：列出屏幕页和代表画面，可以按时间补截、导入课件，手动去掉或放回某张图，并选择以后的总结用哪套画面。
 - **字幕**：查看字幕，改正识别错的名字和术语；之后的总结都用改正后的字幕。
-- **总结**：选择总结方式，显示结果，点画面链接直接看图；在「版本」里查看、对比、设为当前、写备注。
+- **总结**：选择总结方式，显示结果，点画面小图看大图；在「版本」里切换查看、设为当前、写备注、删除。
 - **终端**：在这个视频的处理结果文件夹里打开 PowerShell、命令提示符或 Git Bash，可以直接运行 `video-agent`。
 
 <p align="center">
-  <img src="docs/images/frames-split.webp" width="90%" alt="画面页：上方选画面集、补截和导入课件，下面是屏幕页和代表画面；左边浅色，右边深色" />
+  <img src="docs/images/frames-split.webp" width="90%" alt="画面页：上方选画面集、按时间补截和导入课件，下面是屏幕页的缩略图；左边浅色，右边深色" />
 </p>
 
 <p align="center">
@@ -98,7 +98,7 @@ AutoSlides Extractor 要另外安装，或在桌面程序的设置里下载免�
 
 - **合集和跟随列表**：视频库的「新建合集」，或在视频页点「加入合集」。粘贴的是 B 站合集、播放列表这类链接时，会先问你要不要全部下载，并默认跟随这个列表：以后在合集页点「检查新视频」只下载新出的。
 - **删除**：视频页的「删除…」，或在列表旁「选择」几个一起删。本程序下载的视频连文件一起删；你从本地添加的视频，文件留着不动。
-- **任务队列**：下载、处理、总结都进入队列，左下角「任务」看进度和输出，可以停止或重试；同时跑几个在设置里改。
+- **任务队列**：下载、处理、总结和压缩都进入队列，右上角「任务」看进度和输出，可以停止或重试；同时跑几个在设置里改。
 - **托盘和日志**：关闭窗口时程序缩到托盘，任务继续运行；每个任务的输出都记在日志里（设置 →「关于」→「查看日志…」）。
 
 ## 命令行
@@ -109,11 +109,11 @@ video-agent process "D:\Videos\lecture.mp4" -o D:\Video-Work
 video-agent summarize "D:\Videos\lecture.mp4" -o D:\Video-Work
 ```
 
-`process` 在工作区里为每个视频建一个文件夹，放字幕、画面、总结材料（`summary-context.md`）和 `manifest.json`，原视频不会被修改或移动。`summarize` 用模型 API 写 `总结.md`，先用 `video-agent config --provider anthropic --set-key` 设置一次。用网页 AI 时，`pack` 打出材料，写好后用 `summarize --import 文件.md` 存回来：
+`process` 在工作区里为每个视频建一个文件夹，放字幕、画面、总结材料（`summary-context.md`）和 `manifest.json`，原视频不会被修改或移动。`summarize` 默认通过 Antigravity 命令行（agy）写 `总结.md`；走模型 API 时加 `--channel api`，先用 `video-agent config --provider anthropic --set-key` 设置一次，也可以用 Claude Code、Codex 等命令行（`--channel`）。用网页 AI 时，`pack` 打印要发的消息（`--zip` 或 `--folder` 连同画面导出），写好后用 `summarize --import 文件.md --chat` 交回：
 
 ```powershell
 video-agent pack "D:\Videos\lecture.mp4" -o D:\Video-Work --zip D:\lecture-材料.zip
-video-agent summarize "D:\Videos\lecture.mp4" -o D:\Video-Work --import D:\总结.md
+video-agent summarize "D:\Videos\lecture.mp4" -o D:\Video-Work --import D:\总结.md --chat
 ```
 
 一步步的做法见 [docs/cli.md](docs/cli.md)，全部命令和选项见 [docs/commands.md](docs/commands.md)。

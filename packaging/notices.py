@@ -9,7 +9,7 @@ from importlib import metadata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASES = 'https://github.com/edsfod/video-agent/releases'
+RELEASES = 'https://github.com/edsfod/VideoAgent/releases'
 RULE = '=' * 100
 
 

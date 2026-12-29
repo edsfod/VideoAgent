@@ -22,4 +22,4 @@
 - Video Agent 是自由软件，以 GNU Affero 通用公共许可证（AGPL）第 3 版或更高版本发布，不提供任何担保。分发修改版，或让别人通过网络使用修改版时，须以同一许可证公开完整源码。以许可证英文原文为准。
 - 许可证全文是源码里的 `LICENSE`，安装后在安装文件夹的 `resources\LICENSE.txt`。
 - 安装程序附带的第三方组件和它们的许可证，见安装文件夹里的 `THIRD-PARTY-NOTICES.txt`。
-- 源码：https://github.com/edsfod/video-agent
+- 源码：https://github.com/edsfod/VideoAgent

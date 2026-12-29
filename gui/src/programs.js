@@ -11,7 +11,7 @@ const VERSION = app.getVersion(); // package.json, kept equal to the CLI version
 // Last resort in development when no CLI is installed: the release wheel through uvx (needs uv, not git).
 const UVX_CLI = [
   'uvx', '--from',
-  `https://github.com/edsfod/video-agent/releases/download/v${VERSION}/video_agent-${VERSION}-py3-none-any.whl`,
+  `https://github.com/edsfod/VideoAgent/releases/download/v${VERSION}/video_agent-${VERSION}-py3-none-any.whl`,
   'video-agent',
 ];
 

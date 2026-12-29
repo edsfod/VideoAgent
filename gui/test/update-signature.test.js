@@ -39,7 +39,7 @@ test('sign-update adds the notes, signs latest.yml and refuses a key the app wou
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'va-sign-'));
   const version = require('../package.json').version;
   fs.writeFileSync(path.join(dist, 'latest.yml'),
-    `version: ${version}\nfiles:\n  - url: Video-Agent-Setup-${version}.exe\n    sha512: abc\n    size: 3\npath: Video-Agent-Setup-${version}.exe\nsha512: abc\n`);
+    `version: ${version}\nfiles:\n  - url: VideoAgent-Setup-${version}.exe\n    sha512: abc\n    size: 3\npath: VideoAgent-Setup-${version}.exe\nsha512: abc\n`);
   const notes = path.join(dist, 'notes.md');
   fs.writeFileSync(notes, '**新增**：测试\n');
   const script = path.join(__dirname, '..', 'scripts', 'sign-update.js');

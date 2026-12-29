@@ -1,4 +1,4 @@
-// The installer's PATH choice (CI only: set VA_E2E_SETUP to the built Video-Agent-Setup-*.exe). Silent installs use
+// The installer's PATH choice (CI only: set VA_E2E_SETUP to the built VideoAgent-Setup-*.exe). Silent installs use
 // the remembered choice, on by default; the uninstaller removes the entry and the remembered choice.
 
 const test = require('node:test');

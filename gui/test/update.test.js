@@ -25,7 +25,7 @@ const PRIVATE = privateKey.export({ type: 'pkcs8', format: 'pem' });
 
 const VERSION = '9.9.9';
 const INSTALLER = crypto.randomBytes(256 * 1024);
-const NAME = `Video-Agent-Setup-${VERSION}.exe`;
+const NAME = `VideoAgent-Setup-${VERSION}.exe`;
 const latest = [
   `version: ${VERSION}`,
   'files:',

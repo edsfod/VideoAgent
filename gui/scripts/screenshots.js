@@ -18,6 +18,8 @@ if (!workspace || !video) {
 const GUI = path.resolve(__dirname, '..');
 const OUT = path.resolve(GUI, '..', 'docs', 'images');
 const VIEWS = ['summary', 'unit', 'process', 'frames', 'terminal'];
+const env = { ...process.env, VA_E2E_BACKGROUND: '1' };
+delete env.ELECTRON_RUN_AS_NODE; // a host running its own Electron as Node may leave this set; the window must not inherit it
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'va-shots-'));
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -32,7 +34,7 @@ try {
       const png = path.join(temp, `${view}-${theme}.png`);
       execFileSync(require('electron'), [
         '.', `--user-data=${userData}`, `--screenshot=${png}`, '--select=0', `--tab=${view}`, `--theme=${theme}`, '--wait=4000', '--size=1440x900',
-      ], { cwd: GUI, stdio: 'ignore', env: { ...process.env, VA_E2E_BACKGROUND: '1' } });
+      ], { cwd: GUI, stdio: 'ignore', env });
       if (!fs.existsSync(png)) throw new Error(`no screenshot for ${view}-${theme}`);
       const webp = path.join(OUT, `${view}-${theme}.webp`);
       execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', png, '-c:v', 'libwebp', '-quality', '88', webp]);

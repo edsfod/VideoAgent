@@ -133,11 +133,11 @@ jobs:
         working-directory: gui
       - name: PATH choice in silent installs
         run: |
-          $env:VA_E2E_SETUP = (Get-ChildItem gui\dist\Video-Agent-Setup-*.exe | Select-Object -First 1).FullName
+          $env:VA_E2E_SETUP = (Get-ChildItem gui\dist\VideoAgent-Setup-*.exe | Select-Object -First 1).FullName
           node --test gui/test/installer-path.test.js
       - name: Install the build silently
         run: |
-          $setup = Get-ChildItem gui\dist\Video-Agent-Setup-*.exe | Select-Object -First 1
+          $setup = Get-ChildItem gui\dist\VideoAgent-Setup-*.exe | Select-Object -First 1
           $process = Start-Process $setup.FullName -ArgumentList '/S', "/D=$env:RUNNER_TEMP\va-inst" -PassThru -Wait
           if ($process.ExitCode) { exit $process.ExitCode }
       - run: node --test test/update-install.test.js
@@ -148,4 +148,4 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: installer
-          path: gui/dist/Video-Agent-Setup-*.exe
+          path: gui/dist/VideoAgent-Setup-*.exe

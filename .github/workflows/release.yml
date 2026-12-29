@@ -54,7 +54,7 @@ jobs:
       - run: >
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
           --title "Video Agent ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
-          gui/dist/Video-Agent-Setup-*.exe gui/dist/Video-Agent-Setup-*.exe.blockmap
+          gui/dist/VideoAgent-Setup-*.exe gui/dist/VideoAgent-Setup-*.exe.blockmap
           gui/dist/latest.yml gui/dist/latest.yml.sig dist/*.whl
           build/ffmpeg/source/*.tar.* build/ffmpeg/FFmpeg-BUILD.txt
         env:
