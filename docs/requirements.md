@@ -172,7 +172,7 @@
 
 ### SUM-05 合集
 
-几个相关的视频组成合集；合集可以跟着播放列表下载新视频。合集总结和学习提纲撤下了，放进 [roadmap.md](roadmap.md)「跨视频的总结」；以前写的留在合集文件夹里。
+几个相关的视频组成合集；合集可以跟着播放列表下载新视频。合集总结和学习提纲撤下了，放进 [roadmap/cross-video.md](roadmap/cross-video.md)；以前写的留在合集文件夹里。
 
 - **服务于**：G1、S4
 - **验收**：
@@ -394,5 +394,5 @@ API key 存在 Windows 凭据管理器里，任务日志从不记录 API key。
 ## 已废弃编号
 
 - `S2` Agent：在 Claude Code、Codex 等 Agent 里让它照 skill 调用命令行写总结。去掉了：Agent 只是代用户敲命令，总结仍由程序写。
-- `SUM-03` 模板：只写新结构以后没有模板可选，自定义模板放进 [roadmap.md](roadmap.md)。
+- `SUM-03` 模板：只写新结构以后没有模板可选，自定义模板和对总结的要求放进 [roadmap/custom-requirements.md](roadmap/custom-requirements.md)。
 - `INS-03` Agent 插件：随 `S2` 去掉。

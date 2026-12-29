@@ -32,7 +32,7 @@
 
 ## 影响
 
-- 规则是一份（[ADR-0008](0008-one-rule-set.md)）。自定义模板、对总结的要求、合集总结和学习提纲都撤下，放进 [roadmap.md](../roadmap.md)。
+- 规则是一份（[ADR-0008](0008-one-rule-set.md)）。自定义模板和对总结的要求放进 [roadmap/custom-requirements.md](../roadmap/custom-requirements.md)，合集总结和学习提纲放进 [roadmap/cross-video.md](../roadmap/cross-video.md)。
 - 没有数据的总结（别处导入的、线性正文的旧版本）按 Markdown 显示。
 - Agent 应用不是通道：桌面程序不经它们写总结，也没有给它们的 skill 和插件。它们管不住系统提示和工具（[ADR-0010](0010-staged-channels.md)「备选方案」），经它们只是代用户敲命令。
 - 和现有实现还不一致的地方：

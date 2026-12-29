@@ -169,14 +169,14 @@
 ## 已废弃编号
 
 - `PRM-K4`：所在的一节已从模板删除（提交 `9553624`）。
-- `PRM-P1`：合集总结和学习提纲撤下了（[roadmap.md](roadmap.md)「跨视频的总结」）。
-- `PRM-P2`：合集总结和学习提纲撤下了（[roadmap.md](roadmap.md)「跨视频的总结」）。
-- `PRM-P3`：合集总结和学习提纲撤下了（[roadmap.md](roadmap.md)「跨视频的总结」）。
-- `PRM-P4`：合集总结和学习提纲撤下了（[roadmap.md](roadmap.md)「跨视频的总结」）。
-- `PRM-P5`：合集总结和学习提纲撤下了（[roadmap.md](roadmap.md)「跨视频的总结」）。
-- `PRM-P6`：合集总结和学习提纲撤下了（[roadmap.md](roadmap.md)「跨视频的总结」）。
-- `PRM-Q1`：合集总结和学习提纲撤下了（[roadmap.md](roadmap.md)「跨视频的总结」）。
-- `PRM-Q2`：合集总结和学习提纲撤下了（[roadmap.md](roadmap.md)「跨视频的总结」）。
+- `PRM-P1`：合集总结和学习提纲撤下了（[roadmap/cross-video.md](roadmap/cross-video.md)）。
+- `PRM-P2`：合集总结和学习提纲撤下了（[roadmap/cross-video.md](roadmap/cross-video.md)）。
+- `PRM-P3`：合集总结和学习提纲撤下了（[roadmap/cross-video.md](roadmap/cross-video.md)）。
+- `PRM-P4`：合集总结和学习提纲撤下了（[roadmap/cross-video.md](roadmap/cross-video.md)）。
+- `PRM-P5`：合集总结和学习提纲撤下了（[roadmap/cross-video.md](roadmap/cross-video.md)）。
+- `PRM-P6`：合集总结和学习提纲撤下了（[roadmap/cross-video.md](roadmap/cross-video.md)）。
+- `PRM-Q1`：合集总结和学习提纲撤下了（[roadmap/cross-video.md](roadmap/cross-video.md)）。
+- `PRM-Q2`：合集总结和学习提纲撤下了（[roadmap/cross-video.md](roadmap/cross-video.md)）。
 - `PRM-G1`：属于按模板一次写整篇的结构，这种结构不存在（[ADR-0015](adr/0015-one-structure.md)）。
 - `PRM-G2`：属于按模板一次写整篇的结构，这种结构不存在（[ADR-0015](adr/0015-one-structure.md)）。
 - `PRM-G3`：属于按模板一次写整篇的结构，这种结构不存在（[ADR-0015](adr/0015-one-structure.md)）。

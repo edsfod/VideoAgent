@@ -18,7 +18,7 @@
 | [collections-design.md](collections-design.md) | 合集、跟随播放列表 |
 | [distribution-design.md](distribution-design.md) | 安装包、自带的 FFmpeg、许可和隐私说明、更新签名 |
 | [adr/](adr/) | 为什么选了现在的方案：跨模块的取舍，以及试过、否决的做法 |
-| [roadmap.md](roadmap.md) | 还没排期的方向和它们的前提 |
+| [roadmap/](roadmap/) | 还没排期的方向和它们的前提，每个主题一篇 |
 | [reference/deepseek-web.md](reference/deepseek-web.md)、[reference/antigravity.md](reference/antigravity.md) | 外部系统的实测事实：DeepSeek 网页版、agy |
 | [cli.md](cli.md)、[commands.md](commands.md) | 给用户：命令行怎么用、每个命令和选项 |
 | [development.md](development.md) | 测试、构建、发布、已知问题 |
