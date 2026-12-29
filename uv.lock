@@ -883,7 +883,7 @@ wheels = [
 
 [[package]]
 name = "video-agent"
-version = "2.6.3"
+version = "2.6.4"
 source = { editable = "." }
 dependencies = [
     { name = "imageio-ffmpeg" },
