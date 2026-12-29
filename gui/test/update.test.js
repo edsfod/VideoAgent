@@ -82,21 +82,23 @@ test.before(async () => {
   fs.mkdirSync(userData, { recursive: true });
   fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ workspace: path.join(ROOT, 'workspace'), videos: [] }));
   const packaged = process.env.VA_E2E_EXE;
+  const env = {
+    ...process.env,
+    VA_UPDATE_ROOT: [`http://127.0.0.1:${deadPort}/releases`, `${base()}/slow/releases`, `${base()}/releases`].join(','),
+    VA_UPDATE_PUBLIC_KEY: PUBLIC,
+    VA_UPDATE_RELEASES: `${base()}/api/releases`,
+    VA_E2E_BACKGROUND: '1',
+    VA_UPDATE_DELAY_MS: '300',
+    VA_UPDATE_SLOW: '3000,50000,2', // after 3 s, under 50 KB/s with more than 2 s to go
+    NO_PROXY: '127.0.0.1,localhost',
+    no_proxy: '127.0.0.1,localhost',
+  };
+  delete env.ELECTRON_RUN_AS_NODE; // a host running its own Electron as Node may leave this set; the window must not inherit it
   app = await electron.launch({
     executablePath: packaged || require('electron'),
     args: [...(packaged ? [] : ['.']), `--user-data=${userData}`],
     cwd: GUI,
-    env: {
-      ...process.env,
-      VA_UPDATE_ROOT: [`http://127.0.0.1:${deadPort}/releases`, `${base()}/slow/releases`, `${base()}/releases`].join(','),
-      VA_UPDATE_PUBLIC_KEY: PUBLIC,
-      VA_UPDATE_RELEASES: `${base()}/api/releases`,
-      VA_E2E_BACKGROUND: '1',
-      VA_UPDATE_DELAY_MS: '300',
-      VA_UPDATE_SLOW: '3000,50000,2', // after 3 s, under 50 KB/s with more than 2 s to go
-      NO_PROXY: '127.0.0.1,localhost',
-      no_proxy: '127.0.0.1,localhost',
-    },
+    env,
   });
   page = await app.firstWindow();
   // firstWindow can precede init() loading settings and env, both needed by the click handler.

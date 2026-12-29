@@ -62,6 +62,7 @@ README 的截图在 `docs/images/`，由 `gui/` 下的 `npm run screenshots -- <
 
 ## 已知问题
 
+- 在进程环境带 `ELECTRON_RUN_AS_NODE=1` 的宿主终端里（例如把 Electron 自身当 Node 运行的开发宿主），`npm start` 启动的开发窗口会退化成 Node；运行前先清掉该变量（`Remove-Item Env:ELECTRON_RUN_AS_NODE`）。`npm run screenshots` 和测试启动 Electron 时已自行清除，不受影响。
 - 发布流程里打包程序的更新测试有一次 4 项全部超时：点了设置按钮，30 秒内设置窗口没有打开；不改代码重跑就通过了，未打包的程序在 GitHub 和本机都通过。原因没查。
 - 本机的端到端测试时好时坏：一次窗口在「添加本地视频」时关掉（node-pty 报 `AttachConsole failed`），一次 DeepSeek 网页任务慢到超时；原因没查。
 - 维护者机器上 0.2.0 的前两次静默安装把 PATH 选项存成了 0（不加入），之后同一安装包和 CI 都存成 1；没查明。

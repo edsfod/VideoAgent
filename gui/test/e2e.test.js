@@ -38,6 +38,7 @@ const ENV = {
   NO_PROXY: '127.0.0.1,localhost',
   no_proxy: '127.0.0.1,localhost',
 };
+delete ENV.ELECTRON_RUN_AS_NODE; // a host running its own Electron as Node may leave this set; the window must not inherit it
 // A summary in the 标准 template as it was saved: the numbers in 要点 linked, and the picture of P1 brought to its point.
 const SUMMARY = '# 测试视频\n\n## 概要\n\n一段测试视频（**P1**）。\n\n## 要点\n\n'
   + '- `00:00:00`–`00:00:05` 讲者展示一张图表（[**P1**](#P1)） · [画面：图表](frames/extra/frame-00-00-03.jpg)\n'
@@ -1480,4 +1481,3 @@ devTest('ticked tasks stop together, and 全部停止 stops the rest', async () 
     server.close();
   }
 });
-

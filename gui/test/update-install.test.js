@@ -100,17 +100,19 @@ test('an update installs silently and the app starts again', { skip: !INSTALLED 
   assert.ok(fs.existsSync(cacheCopy), 'the installer keeps a copy of itself for differential downloads');
 
   step('starting the installed app');
+  const env = {
+    ...process.env,
+    VA_UPDATE_ROOT: `http://127.0.0.1:${server.address().port}/releases`,
+    VA_UPDATE_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+    VA_UPDATE_DELAY_MS: '300',
+    VA_E2E_BACKGROUND: '1',
+    NO_PROXY: '127.0.0.1,localhost',
+  };
+  delete env.ELECTRON_RUN_AS_NODE; // a host running its own Electron as Node may leave this set; the window must not inherit it
   const app = await electron.launch({
     executablePath: INSTALLED,
     args: [`--user-data=${userData}`],
-    env: {
-      ...process.env,
-      VA_UPDATE_ROOT: `http://127.0.0.1:${server.address().port}/releases`,
-      VA_UPDATE_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
-      VA_UPDATE_DELAY_MS: '300',
-      VA_E2E_BACKGROUND: '1',
-      NO_PROXY: '127.0.0.1,localhost',
-    },
+    env,
   });
   // Nor may the app: a failure before "重启并安装" leaves it running, and its connection keeps Node alive too.
   t.after(() => app.close().catch(() => {}));
