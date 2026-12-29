@@ -22,11 +22,25 @@ on:
 # both GUI jobs; packaging or updater changes run installer. The changes job itself checks on every push that the
 # numbers and links the documentation and comments cite exist (scripts/verify_doc_references.py). A skipped job
 # counts as passed, so fast-forwarding main after a passed run still means every needed job passed.
+# prune_caches keeps the newest cache of each dependency family (and two installer caches) on main pushes.
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  prune_caches:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 .github/scripts/prune_caches.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   changes:
     runs-on: ubuntu-latest # only reads git history and the runs; starts faster than Windows
     timeout-minutes: 5
@@ -140,7 +154,23 @@ jobs:
           name: ffmpeg-lgpl
           path: build/ffmpeg
           retention-days: 30
-      - uses: astral-sh/setup-uv@v10.3.0
+      - name: Compute installer cache key
+        id: key
+        shell: bash
+        env:
+          HASH: ${{ hashFiles('src/**', 'gui/src/**', 'gui/assets/**', 'gui/installer/**', 'gui/package.json', 'gui/package-lock.json', 'packaging/**', 'pyproject.toml', 'uv.lock', 'PRIVACY.md', 'LICENSE', '.github/actions/ffmpeg/action.yml') }}
+        run: echo "key=installer-v1-${{ runner.os }}-$HASH" >> "$GITHUB_OUTPUT"
+      - name: Restore installer cache
+        id: installer-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            gui/dist
+            build/cli
+            build/PRIVACY.txt
+          key: ${{ steps.key.outputs.key }}
+      - if: steps.installer-cache.outputs.cache-hit != 'true'
+        uses: astral-sh/setup-uv@v10.3.0
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -156,6 +186,7 @@ jobs:
       - run: npm ci
         working-directory: gui
       - name: Build installer
+        if: steps.installer-cache.outputs.cache-hit != 'true'
         working-directory: gui
         shell: pwsh
         run: |
@@ -171,6 +202,15 @@ jobs:
             }
           }
           exit 1
+      - name: Save installer cache
+        if: success() && steps.installer-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            gui/dist
+            build/cli
+            build/PRIVACY.txt
+          key: ${{ steps.key.outputs.key }}
       - run: Add-Content $env:GITHUB_PATH "$env:GITHUB_WORKSPACE\build\cli\video-agent"
       - run: npm run test:dist
         working-directory: gui
